@@ -1,0 +1,5350 @@
+import { type CSSProperties, type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { open, save } from "@tauri-apps/plugin-dialog";
+
+type ArchiveKind = "photo" | "video" | "diary" | "chat" | "text" | "music" | "calendar" | "other" | "unknown";
+type TimelineMode = "year" | "month" | "day";
+type TimelineView = "line" | "calendar";
+type LifeViewMode = "travel" | "map";
+type TransitionDirection = "forward" | "backward";
+type BackDestination = "home" | "today";
+type TimelineHeatLevel = "empty" | "low" | "medium" | "high" | "peak";
+
+type ArchiveItem = {
+  name: string;
+  path: string;
+  source_path: string;
+  kind: ArchiveKind;
+  date: string;
+  size: number;
+  modified_ms: number;
+  page: number | null;
+  excerpt: string | null;
+};
+
+type ArchiveState = {
+  folders: string[];
+  items: ArchiveItem[];
+};
+
+type ScanLogEntry = {
+  path: string;
+  file_name: string;
+  status: "recognized" | "unknown" | "failed" | string;
+  reason: string;
+  record_count: number;
+  date: string;
+  kind: ArchiveKind | "unknown" | string;
+};
+
+type ScanResult = {
+  items: ArchiveItem[];
+  log: ScanLogEntry[];
+};
+
+type ArchiveSearchHit = {
+  item_path: string;
+  source_path: string;
+  matched_in: string;
+  snippet: string;
+};
+
+type ArchiveSearchDateGroup = {
+  date: string;
+  hits: ArchiveSearchHit[];
+  items: ArchiveItem[];
+};
+
+type AppSettings = {
+  soundEnabled: boolean;
+  soundVolume: number;
+  showIntroOnLaunch: boolean;
+  diaryPatterns: string[];
+};
+
+type BackupPayload = {
+  version: number;
+  exportedAt: string;
+  archive: ArchiveState;
+  profile: LifeProfile | null;
+  events: LifeEvent[];
+  settings: AppSettings;
+  scanLog: ScanLogEntry[];
+  recordTags: RecordTagMap;
+};
+
+type RecordTagMap = Record<string, string[]>;
+
+type DuplicateGroup = {
+  key: string;
+  name: string;
+  size: number;
+  items: ArchiveItem[];
+};
+
+type DeleteRequest = {
+  items: ArchiveItem[];
+};
+
+type SupportedFileFormat = {
+  id: string;
+  title: string;
+  description: string;
+  extensions: string[];
+  forcedKind?: ArchiveKind;
+  allowDirectory?: boolean;
+};
+
+type ImportGuide = {
+  title: string;
+  summary: string;
+  steps: string[];
+  format: string;
+  note?: string;
+};
+
+const previewUrlCache = new Map<string, string>();
+const PREVIEW_URL_CACHE_LIMIT = 160;
+const SOUND_PATHS = {
+  introLineUnfurl: "/sounds/intro_line_unfurl.mp3",
+  timelineClick: "/sounds/timeline_click.mp3"
+} as const;
+
+type TimelinePoint = {
+  id: string;
+  label: string;
+  sublabel: string;
+  count: number;
+  items: ArchiveItem[];
+  position: number;
+  side: "up" | "down";
+  stemHeight: number;
+  heatLevel: TimelineHeatLevel;
+  hasDiary: boolean;
+  kinds: ArchiveKind[];
+  isUnknown?: boolean;
+  isBirth?: boolean;
+};
+
+type ScanProgress = {
+  processed: number;
+  total: number;
+  current_path: string;
+};
+
+type AnalysisProgress = {
+  processed: number;
+  total: number;
+  current_path: string;
+};
+
+type ChatMessage = {
+  author: string;
+  time: string;
+  content: string;
+};
+
+type DiaryDayContent = {
+  content: string | null;
+  page: number | null;
+};
+
+type InlineDiaryEntry = {
+  item: ArchiveItem;
+  content: string | null;
+  page: number | null;
+  isLoading: boolean;
+  error: string | null;
+};
+
+type DrillTransition = {
+  id: string;
+  position: number;
+};
+
+type DateFilterMode = "all" | "this-year" | "recent-year" | "year" | "month" | "custom";
+
+type ArchiveFilter = {
+  kind: ArchiveKind | "all";
+  dateMode: DateFilterMode;
+  year: string;
+  month: string;
+  startDate: string;
+  endDate: string;
+  searchQuery: string;
+  searchItemPaths: string[];
+};
+
+type LifeProfile = {
+  name: string;
+  birthDate: string;
+};
+
+type AppIntroState = "setup" | "intro" | "ready";
+type LifeEventScope = "major" | "minor";
+
+type LifeEvent = {
+  id: string;
+  date: string;
+  title: string;
+  description: string;
+  importance: number;
+  scope?: LifeEventScope;
+  createdAt: string;
+};
+
+const DEFAULT_SCAN_PATH = "C:\\Users\\jun\\Desktop";
+const DRILL_DURATION_MS = 360;
+const DIARY_PENDING_EXCERPT = "Diary analysis pending.";
+const LIFE_PROFILE_STORAGE_KEY = "lifeline-profile";
+const LIFE_EVENTS_STORAGE_KEY = "lifeline-events";
+const LIFE_SETTINGS_STORAGE_KEY = "lifeline-settings";
+const LIFE_SCAN_LOG_STORAGE_KEY = "lifeline-scan-log";
+const LIFE_RECORD_TAGS_STORAGE_KEY = "lifeline-record-tags";
+const INTRO_DURATION_MS = 4600;
+const DEFAULT_DIARY_PATTERNS = ["diary", "journal", "haema", "일기", "yyyy-mm", "yyyymm", "yy-mm-dd"];
+
+const DEFAULT_SETTINGS: AppSettings = {
+  soundEnabled: true,
+  soundVolume: 0.42,
+  showIntroOnLaunch: true,
+  diaryPatterns: DEFAULT_DIARY_PATTERNS
+};
+
+const SUPPORTED_FILE_FORMATS: SupportedFileFormat[] = [
+  {
+    id: "photo",
+    title: "사진",
+    description: "JPG, JPEG, PNG, WEBP, GIF, HEIC 사진을 날짜 기준으로 추가합니다.",
+    extensions: ["jpg", "jpeg", "png", "webp", "gif", "heic"],
+    forcedKind: "photo"
+  },
+  {
+    id: "video",
+    title: "영상",
+    description: "MP4, MOV, AVI, MKV, WEBM 영상을 날짜 기준으로 추가합니다.",
+    extensions: ["mp4", "mov", "avi", "mkv", "webm"],
+    forcedKind: "video"
+  },
+  {
+    id: "music",
+    title: "음악",
+    description: "MP3, WAV, FLAC, M4A, AAC, OGG 음악 파일을 추가합니다.",
+    extensions: ["mp3", "wav", "flac", "m4a", "aac", "ogg"],
+    forcedKind: "music"
+  },
+  {
+    id: "pdf-diary",
+    title: "PDF 형식의 일기",
+    description: "월별/일별 PDF 일기를 일기 기록으로 추가하고, 가능하면 날짜별로 나눕니다.",
+    extensions: ["pdf"],
+    forcedKind: "diary"
+  },
+  {
+    id: "text-diary",
+    title: "TXT/JSON 형식의 일기",
+    description: "Haema 백업 JSON, 날짜 제목이 들어간 TXT 일기를 날짜별 일기 기록으로 추가합니다.",
+    extensions: ["txt", "json"],
+    forcedKind: "diary"
+  },
+  {
+    id: "discord-chat",
+    title: "Discord/채팅 기록",
+    description: "Discord HTML, TXT, CSV 채팅 백업을 날짜별 채팅 기록으로 추가합니다.",
+    extensions: ["html", "htm", "txt", "csv"],
+    forcedKind: "chat"
+  },
+  {
+    id: "kakaotalk-chat",
+    title: "카카오톡 TXT 채팅",
+    description: "Kakaotalk_Chat 폴더 또는 Talk_*.txt 대화 내용을 날짜별 채팅 기록으로 추가합니다.",
+    extensions: ["txt"],
+    forcedKind: "chat",
+    allowDirectory: true
+  },
+  {
+    id: "text",
+    title: "일반 텍스트",
+    description: "분류가 애매한 TXT 파일을 텍스트 기록으로 직접 추가합니다.",
+    extensions: ["txt"],
+    forcedKind: "text"
+  }
+];
+
+const IMPORT_GUIDES: Record<string, ImportGuide> = {
+  calendar: {
+    title: "네이버 캘린더 가져오는 법",
+    summary: "네이버 캘린더에서 내보낸 .ics 파일을 LifeLine 일정 기록으로 불러옵니다.",
+    steps: [
+      "네이버 캘린더 웹페이지에 들어갑니다.",
+      "설정 또는 캘린더 관리에서 내보내기/백업 메뉴를 찾습니다.",
+      "캘린더를 .ics 파일로 저장합니다.",
+      "LifeLine 설정의 네이버 캘린더에서 파일 추가를 눌러 .ics 파일을 선택합니다."
+    ],
+    format: "지원 형식: .ics",
+    note: "네이버 UI가 바뀔 수 있어서 메뉴 이름은 조금 다를 수 있습니다. 핵심은 .ics 일정 백업 파일입니다."
+  },
+  photo: {
+    title: "사진 가져오는 법",
+    summary: "사진 파일의 파일명, EXIF 촬영일, 수정일 등을 기준으로 날짜를 잡습니다.",
+    steps: [
+      "사진이 들어있는 폴더를 메인 경로 설정에서 스캔하거나, 여기서 파일 추가로 직접 선택합니다.",
+      "카카오톡/아이폰/카메라 사진처럼 파일명에 날짜가 있으면 우선 사용합니다.",
+      "파일명에 날짜가 없으면 가능한 경우 EXIF 촬영일을 확인합니다."
+    ],
+    format: "지원 형식: JPG, JPEG, PNG, WEBP, GIF, HEIC",
+    note: "HEIC는 미리보기가 안 될 수 있지만 원본 열기는 가능합니다."
+  },
+  video: {
+    title: "영상 가져오는 법",
+    summary: "영상 파일명 또는 가능한 메타데이터로 날짜를 잡고, 상세 화면에서 재생/원본 열기를 제공합니다.",
+    steps: [
+      "영상이 있는 폴더를 메인 경로 설정에서 스캔하거나, 여기서 파일 추가로 직접 선택합니다.",
+      "파일명에 날짜가 있으면 가장 안정적으로 분류됩니다.",
+      "브라우저에서 바로 재생이 어려운 형식은 원본 열기로 확인합니다."
+    ],
+    format: "지원 형식: MP4, MOV, AVI, MKV, WEBM"
+  },
+  music: {
+    title: "음악 가져오는 법",
+    summary: "음악 파일을 날짜 기준 기록으로 넣고 상세 화면에서 바로 재생합니다.",
+    steps: [
+      "음악 파일이 있는 폴더를 스캔하거나 파일 추가로 직접 선택합니다.",
+      "날짜가 파일명에 있으면 해당 날짜로 들어갑니다.",
+      "날짜를 찾지 못하면 미확인 파일에서 직접 날짜를 지정할 수 있습니다."
+    ],
+    format: "지원 형식: MP3, WAV, FLAC, M4A, AAC, OGG"
+  },
+  "pdf-diary": {
+    title: "PDF 형식의 일기 가져오는 법",
+    summary: "월별 또는 일별 PDF 일기를 날짜별 일기 기록으로 나눠 넣습니다.",
+    steps: [
+      "PDF 파일명에 연월 정보가 들어가면 좋습니다. 예: 2026-04.pdf, 202604_일기.pdf",
+      "PDF 안에 2026-04-01, 4월 1일, 1일 같은 날짜 표시가 있으면 날짜별로 분리합니다.",
+      "월별 PDF 하나에 1일부터 말일까지 들어있는 구조를 우선 지원합니다.",
+      "스캔본 PDF처럼 텍스트 추출이 안 되는 파일은 앱 안에서 원본 PDF 보기로 확인합니다."
+    ],
+    format: "지원 형식: .pdf",
+    note: "가장 안정적인 형태는 파일명에 연월이 있고, 본문에 각 날짜 제목이 있는 PDF입니다."
+  },
+  "text-diary": {
+    title: "TXT/JSON 일기 가져오는 법",
+    summary: "Haema 백업 JSON 또는 날짜 제목이 들어간 TXT 일기를 날짜별 기록으로 나눕니다.",
+    steps: [
+      "Haema 백업처럼 journals 배열과 date/content가 있는 JSON 또는 TXT 안 JSON을 지원합니다.",
+      "TXT는 2023 07 30, 2023-07-30, 22.10.05 같은 날짜 제목이 있어야 날짜별로 나눌 수 있습니다.",
+      "설정의 일기 파일명 패턴에 haema, journal, 일기 같은 이름이 포함되면 일기로 분류됩니다.",
+      "파일명이 애매하면 미확인으로 갈 수 있으니, 일기 파일명 패턴을 추가해 주세요."
+    ],
+    format: "지원 형식: TXT, JSON"
+  },
+  "discord-chat": {
+    title: "Discord 채팅 기록 가져오는 법",
+    summary: "DiscordChatExporter로 내보낸 HTML/TXT/CSV 채팅을 날짜별 채팅 기록으로 분리합니다.",
+    steps: [
+      "DiscordChatExporter 같은 도구로 원하는 DM 또는 채널 대화를 내보냅니다.",
+      "가능하면 HTML 형식으로 저장하면 작성자/시간/내용 파싱이 가장 안정적입니다.",
+      "파일명이 Direct Messages - 이름 형태면 LifeLine에서 상대 이름을 보기 좋게 표시합니다.",
+      "메인 경로 스캔에 넣거나, 여기서 파일 추가로 직접 선택합니다."
+    ],
+    format: "지원 형식: HTML, HTM, TXT, CSV",
+    note: "같은 채팅을 여러 형식으로 동시에 넣으면 중복 의심으로 묶일 수 있습니다."
+  },
+  "kakaotalk-chat": {
+    title: "카카오톡 TXT 채팅 가져오는 법",
+    summary: "카카오톡에서 내보낸 TXT 대화 폴더를 날짜별 채팅 기록으로 분리합니다.",
+    steps: [
+      "카카오톡에서 대화방 설정으로 들어가 대화 내용 내보내기를 선택합니다.",
+      "텍스트 메시지만 저장 또는 모든 메시지 도큐멘트로 저장하기 중 TXT가 포함된 방식을 사용합니다.",
+      "저장된 폴더 이름은 보통 Kakaotalk_Chat_채팅방이름 형태입니다.",
+      "폴더 안에는 Talk_2026.5.7 00_30-1.txt 같은 파일이 여러 개 생길 수 있습니다.",
+      "메인 경로 스캔에 그 폴더가 포함되면 자동 인식되고, 설정에서는 폴더 추가로 직접 넣을 수도 있습니다."
+    ],
+    format: "지원 형식: TXT",
+    note: "LifeLine은 저장한 날짜가 아니라 메시지 줄의 실제 날짜를 기준으로 기록을 나눕니다."
+  },
+  text: {
+    title: "일반 텍스트 가져오는 법",
+    summary: "일기나 채팅으로 분류하지 않을 TXT를 일반 텍스트 기록으로 직접 추가합니다.",
+    steps: [
+      "날짜가 파일명에 있으면 해당 날짜 기록으로 들어갑니다.",
+      "날짜가 없으면 미확인 파일로 들어가며 나중에 직접 날짜를 지정할 수 있습니다.",
+      "일기/채팅으로 자동 분류되면 각각의 전용 버튼을 사용해 주세요."
+    ],
+    format: "지원 형식: TXT"
+  }
+};
+
+const KIND_LABEL: Record<ArchiveKind, string> = {
+  photo: "사진",
+  video: "영상",
+  diary: "일기",
+  chat: "채팅",
+  text: "텍스트",
+  music: "음악",
+  calendar: "일정",
+  other: "기타",
+  unknown: "미확인"
+};
+
+const EMPTY_FILTER: ArchiveFilter = {
+  kind: "all",
+  dateMode: "all",
+  year: "",
+  month: "",
+  startDate: "",
+  endDate: "",
+  searchQuery: "",
+  searchItemPaths: []
+};
+
+function App() {
+  const [profile, setProfile] = useState<LifeProfile | null>(() => loadLifeProfile());
+  const [introState, setIntroState] = useState<AppIntroState>(() =>
+    loadLifeProfile() ? (loadAppSettings().showIntroOnLaunch ? "intro" : "ready") : "setup"
+  );
+  const [scanPath, setScanPath] = useState(DEFAULT_SCAN_PATH);
+  const [items, setItems] = useState<ArchiveItem[]>([]);
+  const [scannedFolders, setScannedFolders] = useState<string[]>([]);
+  const [mode, setMode] = useState<TimelineMode>("year");
+  const [timelineView, setTimelineView] = useState<TimelineView>("line");
+  const [lifeViewMode, setLifeViewMode] = useState<LifeViewMode>("travel");
+  const [timelineTravelPage, setTimelineTravelPage] = useState(0);
+  const [selectedYear, setSelectedYear] = useState<string | null>(null);
+  const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
+  const [selectedPoint, setSelectedPoint] = useState<TimelinePoint | null>(null);
+  const [backDestination, setBackDestination] = useState<BackDestination | null>(null);
+  const [status, setStatus] = useState("");
+  const [startupNotice, setStartupNotice] = useState("");
+  const [isScanning, setIsScanning] = useState(false);
+  const [isPathPanelOpen, setIsPathPanelOpen] = useState(false);
+  const [scanProgress, setScanProgress] = useState<ScanProgress | null>(null);
+  const [analysisProgress, setAnalysisProgress] = useState<AnalysisProgress | null>(null);
+  const [transitionDirection, setTransitionDirection] = useState<TransitionDirection>("forward");
+  const [drillTransition, setDrillTransition] = useState<DrillTransition | null>(null);
+  const [filter, setFilter] = useState<ArchiveFilter>(EMPTY_FILTER);
+  const [isFilterOpen, setIsFilterOpen] = useState(false);
+  const [isEventPanelOpen, setIsEventPanelOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isTodayMemoriesOpen, setIsTodayMemoriesOpen] = useState(false);
+  const [isUnknownFilesOpen, setIsUnknownFilesOpen] = useState(false);
+  const [deleteRequest, setDeleteRequest] = useState<DeleteRequest | null>(null);
+  const [lifeEvents, setLifeEvents] = useState<LifeEvent[]>(() => loadLifeEvents());
+  const [settings, setSettings] = useState<AppSettings>(() => loadAppSettings());
+  const [scanLog, setScanLog] = useState<ScanLogEntry[]>(() => loadScanLog());
+  const [recordTags, setRecordTags] = useState<RecordTagMap>(() => loadRecordTags());
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchHits, setSearchHits] = useState<ArchiveSearchHit[]>([]);
+  const [isSearchLoading, setIsSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
+  const [introBirthOffset, setIntroBirthOffset] = useState({ x: 0, y: 0 });
+  const pathControlRef = useRef<HTMLDivElement | null>(null);
+  const birthSignalRef = useRef<HTMLButtonElement | null>(null);
+  const drillTimer = useRef<number | null>(null);
+  const introTimer = useRef<number | null>(null);
+  const introLineSoundTimer = useRef<number | null>(null);
+  const analysisRunRef = useRef(0);
+  const scannedFoldersRef = useRef<string[]>([]);
+  const hasPlayedIntroLineSoundRef = useRef(false);
+
+  useEffect(() => {
+    if (introState !== "intro") return;
+
+    if (!hasPlayedIntroLineSoundRef.current) {
+      hasPlayedIntroLineSoundRef.current = true;
+      introLineSoundTimer.current = window.setTimeout(() => {
+        playAppSound(SOUND_PATHS.introLineUnfurl, 1);
+        introLineSoundTimer.current = null;
+      }, 1960);
+    }
+
+    introTimer.current = window.setTimeout(() => {
+      setIntroState("ready");
+      introTimer.current = null;
+    }, INTRO_DURATION_MS);
+
+    return () => {
+      if (introTimer.current) {
+        window.clearTimeout(introTimer.current);
+        introTimer.current = null;
+      }
+      if (introLineSoundTimer.current) {
+        window.clearTimeout(introLineSoundTimer.current);
+        introLineSoundTimer.current = null;
+      }
+    };
+  }, [introState, settings.soundEnabled, settings.soundVolume]);
+
+  useEffect(() => {
+    function updateViewportWidth() {
+      setViewportWidth(window.innerWidth);
+    }
+
+    window.addEventListener("resize", updateViewportWidth);
+
+    return () => {
+      window.removeEventListener("resize", updateViewportWidth);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (introState !== "intro") return;
+
+    function measureBirthSignal() {
+      const rect = birthSignalRef.current?.getBoundingClientRect();
+      if (!rect) return;
+
+      setIntroBirthOffset({
+        x: rect.left + rect.width / 2 - window.innerWidth / 2,
+        y: rect.top + rect.height / 2 - window.innerHeight / 2
+      });
+    }
+
+    const animationFrame = window.requestAnimationFrame(measureBirthSignal);
+    window.addEventListener("resize", measureBirthSignal);
+
+    return () => {
+      window.cancelAnimationFrame(animationFrame);
+      window.removeEventListener("resize", measureBirthSignal);
+    };
+  }, [introState, mode, selectedMonth, selectedYear, viewportWidth]);
+
+  useEffect(() => {
+    const unlisten = listen<ScanProgress>("scan-progress", (event) => {
+      setScanProgress(event.payload);
+    });
+
+    return () => {
+      unlisten.then((dispose) => dispose());
+    };
+  }, []);
+
+  useEffect(() => {
+    let isAlive = true;
+
+    invoke<ArchiveState>("load_archive_state")
+      .then((state) => {
+        if (!isAlive) return;
+        const dedupedItems = dedupeArchiveItems(state.items);
+        setItems(dedupedItems);
+        setScannedFolders(state.folders);
+        if (state.folders[0]) setScanPath(state.folders[0]);
+        if (state.items.length !== dedupedItems.length) {
+          persistArchiveState(state.folders, dedupedItems);
+        }
+        if (dedupedItems.length > 0) {
+          setStartupNotice(`${dedupedItems.length.toLocaleString()}개의 저장된 기록을 불러왔습니다.`);
+          window.setTimeout(() => {
+            if (isAlive) setStartupNotice("");
+          }, 3000);
+        }
+      })
+      .catch(() => {
+        // Empty or unreadable local state should not block using the app.
+      });
+
+    return () => {
+      isAlive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (drillTimer.current) {
+        window.clearTimeout(drillTimer.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    scannedFoldersRef.current = scannedFolders;
+  }, [scannedFolders]);
+
+  useEffect(() => {
+    saveLifeEvents(lifeEvents);
+  }, [lifeEvents]);
+
+  useEffect(() => {
+    saveAppSettings(settings);
+  }, [settings]);
+
+  useEffect(() => {
+    saveScanLog(scanLog);
+  }, [scanLog]);
+
+  useEffect(() => {
+    saveRecordTags(recordTags);
+  }, [recordTags]);
+
+  useEffect(() => {
+    if (!status || isScanning) return;
+
+    const timer = window.setTimeout(() => {
+      setStatus((currentStatus) => (currentStatus === status ? "" : currentStatus));
+    }, 3600);
+
+    return () => window.clearTimeout(timer);
+  }, [status, isScanning]);
+
+  useEffect(() => {
+    if (!isPathPanelOpen) return;
+
+    function closePathPanelFromOutside(event: PointerEvent) {
+      const target = event.target as Node | null;
+
+      if (target && pathControlRef.current?.contains(target)) {
+        return;
+      }
+
+      setIsPathPanelOpen(false);
+    }
+
+    window.addEventListener("pointerdown", closePathPanelFromOutside);
+
+    return () => {
+      window.removeEventListener("pointerdown", closePathPanelFromOutside);
+    };
+  }, [isPathPanelOpen]);
+
+  const visibleItems = useMemo(() => applyArchiveFilter(items, filter), [filter, items]);
+
+  useEffect(() => {
+    if (!isFilterOpen) return;
+
+    const trimmedQuery = searchQuery.trim();
+    if (trimmedQuery.length < 2) {
+      setSearchHits([]);
+      setSearchError(null);
+      setIsSearchLoading(false);
+      return;
+    }
+
+    setIsSearchLoading(true);
+    setSearchError(null);
+
+    const timer = window.setTimeout(() => {
+      try {
+        setSearchHits(searchIndexedArchiveItems(trimmedQuery, visibleItems));
+        setSearchError(null);
+      } catch (error) {
+        setSearchError(error instanceof Error ? error.message : String(error));
+        setSearchHits([]);
+      } finally {
+        setIsSearchLoading(false);
+      }
+    }, 520);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [isFilterOpen, searchQuery, visibleItems]);
+
+  const datedItems = useMemo(
+    () => visibleItems.filter((item) => item.date !== "unknown"),
+    [visibleItems]
+  );
+
+  const unknownItems = useMemo(
+    () => visibleItems.filter((item) => item.date === "unknown"),
+    [visibleItems]
+  );
+
+  const points = useMemo(() => {
+    const eventDates = lifeEvents
+      .filter((event) => mode !== "year" || event.scope !== "minor")
+      .map((event) => event.date);
+
+    if (mode === "year") {
+      const yearPoints = buildPoints(datedItems, "year", profile?.birthDate, eventDates);
+      return yearPoints;
+    }
+
+    if (mode === "month" && selectedYear) {
+      return buildPoints(
+        datedItems.filter((item) => item.date.startsWith(selectedYear)),
+        "month",
+        profile?.birthDate.startsWith(selectedYear) ? profile.birthDate : undefined,
+        eventDates.filter((date) => date.startsWith(selectedYear))
+      );
+    }
+
+    if (mode === "day" && selectedYear && selectedMonth) {
+      const selectedMonthId = `${selectedYear}-${selectedMonth}`;
+
+      return buildPoints(
+        datedItems.filter((item) => item.date.startsWith(selectedMonthId)),
+        "day",
+        profile?.birthDate.startsWith(selectedMonthId) ? profile.birthDate : undefined,
+        eventDates.filter((date) => date.startsWith(selectedMonthId))
+      );
+    }
+
+    return [];
+  }, [datedItems, lifeEvents, mode, profile?.birthDate, selectedMonth, selectedYear]);
+
+  const archiveRange = useMemo(() => {
+    if (datedItems.length === 0) return "아직 날짜가 있는 기록이 없습니다.";
+
+    const dates = datedItems.map((item) => item.date).sort();
+    return `${dates[0]} ~ ${dates[dates.length - 1]}`;
+  }, [datedItems]);
+
+  const duplicateGroups = useMemo(() => getDuplicateGroups(items), [items]);
+  const todayMemories = useMemo(() => getTodayMemories(items), [items]);
+  const activeFilterCount = getActiveFilterCount(filter);
+  const isExpandedYearTimeline = mode === "year" && timelineView === "line" && points.length > 14;
+  const timelineTravelPageCount = isExpandedYearTimeline ? Math.max(2, Math.ceil(points.length / 12)) : 1;
+  const maxTimelineTravelPage = timelineTravelPageCount - 1;
+  const isLifeMapMode = lifeViewMode === "map" && mode === "year" && timelineView === "line";
+  const lifeMapFocus = getLifeMapFocusRange(timelineTravelPage, maxTimelineTravelPage);
+
+  useEffect(() => {
+    setTimelineTravelPage((currentPage) => Math.min(currentPage, maxTimelineTravelPage));
+  }, [maxTimelineTravelPage]);
+
+  function playAppSound(path: string, volume = 1) {
+    if (!settings.soundEnabled) return;
+    playSound(path, settings.soundVolume * volume);
+  }
+
+  function showTemporaryStatus(message: string, duration = 3600) {
+    setStatus(message);
+    window.setTimeout(() => {
+      setStatus((currentStatus) => (currentStatus === message ? "" : currentStatus));
+    }, duration);
+  }
+
+  function replayIntroFromStart() {
+    if (drillTimer.current) {
+      window.clearTimeout(drillTimer.current);
+      drillTimer.current = null;
+    }
+
+    hasPlayedIntroLineSoundRef.current = false;
+    setIsSettingsOpen(false);
+    setIsFilterOpen(false);
+    setIsEventPanelOpen(false);
+    setIsTodayMemoriesOpen(false);
+    setIsUnknownFilesOpen(false);
+    setTransitionDirection("forward");
+    setDrillTransition(null);
+    setMode("year");
+    setTimelineView("line");
+    setLifeViewMode("travel");
+    setSelectedYear(null);
+    setSelectedMonth(null);
+    setSelectedPoint(null);
+    setBackDestination(null);
+    setSearchQuery("");
+    setSearchHits([]);
+    setSearchError(null);
+    setIsSearchLoading(false);
+    setIntroState("intro");
+  }
+
+  async function resetLifeLineToFirstRun() {
+    const shouldReset = window.confirm(
+      "LifeLine을 완전히 초기화할까요?\n\n스캔 기록, 적용 폴더, 설정, 태그, 중요 날짜, 프로필이 모두 초기 상태로 돌아갑니다.\n원본 사진/영상/일기 파일은 삭제하지 않습니다."
+    );
+
+    if (!shouldReset) return;
+
+    const finalConfirmation = window.confirm(
+      "마지막 확인입니다.\n\n초기화하면 앱 안의 기록 목록과 모든 세팅이 비워지고 처음 시작 화면으로 돌아갑니다.\n계속 진행할까요?"
+    );
+
+    if (!finalConfirmation) return;
+
+    if (drillTimer.current) {
+      window.clearTimeout(drillTimer.current);
+      drillTimer.current = null;
+    }
+
+    if (introTimer.current) {
+      window.clearTimeout(introTimer.current);
+      introTimer.current = null;
+    }
+
+    if (introLineSoundTimer.current) {
+      window.clearTimeout(introLineSoundTimer.current);
+      introLineSoundTimer.current = null;
+    }
+
+    analysisRunRef.current += 1;
+    scannedFoldersRef.current = [];
+    hasPlayedIntroLineSoundRef.current = false;
+    previewUrlCache.clear();
+    clearLocalLifeData();
+
+    try {
+      await invoke("save_archive_state", {
+        state: {
+          folders: [],
+          items: []
+        } satisfies ArchiveState
+      });
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : String(error));
+      return;
+    }
+
+    setProfile(null);
+    setIntroState("setup");
+    setScanPath(DEFAULT_SCAN_PATH);
+    setItems([]);
+    setScannedFolders([]);
+    setMode("year");
+    setTimelineView("line");
+    setLifeViewMode("travel");
+    setSelectedYear(null);
+    setSelectedMonth(null);
+    setSelectedPoint(null);
+    setBackDestination(null);
+    setStatus("");
+    setStartupNotice("");
+    setIsScanning(false);
+    setIsPathPanelOpen(false);
+    setScanProgress(null);
+    setAnalysisProgress(null);
+    setTransitionDirection("forward");
+    setDrillTransition(null);
+    setFilter(EMPTY_FILTER);
+    setIsFilterOpen(false);
+    setIsEventPanelOpen(false);
+    setIsSettingsOpen(false);
+    setIsTodayMemoriesOpen(false);
+    setIsUnknownFilesOpen(false);
+    setDeleteRequest(null);
+    setLifeEvents([]);
+    setSettings(DEFAULT_SETTINGS);
+    setScanLog([]);
+    setRecordTags({});
+    setSearchQuery("");
+    setSearchHits([]);
+    setIsSearchLoading(false);
+    setSearchError(null);
+    window.alert("LifeLine을 처음 상태로 초기화했습니다. 원본 파일은 그대로 남아 있습니다.");
+  }
+
+  function applySearchAsFilter() {
+    const trimmedQuery = searchQuery.trim();
+
+    if (trimmedQuery.length < 2) {
+      updateArchiveFilter({
+        ...filter,
+        searchQuery: "",
+        searchItemPaths: []
+      });
+      setIsFilterOpen(false);
+      return;
+    }
+
+    updateArchiveFilter({
+      ...filter,
+      searchQuery: trimmedQuery,
+      searchItemPaths: searchHits.map((hit) => hit.item_path)
+    });
+    setIsFilterOpen(false);
+  }
+
+  function clearArchiveFilter() {
+    updateArchiveFilter(EMPTY_FILTER);
+    setSearchQuery("");
+    setSearchHits([]);
+    setSearchError(null);
+    setIsSearchLoading(false);
+  }
+
+  function requestDeleteItems(itemsToDelete: ArchiveItem[]) {
+    const uniqueItems = getUniqueSourceItems(itemsToDelete);
+    if (uniqueItems.length === 0) return;
+    setDeleteRequest({ items: uniqueItems });
+  }
+
+  async function confirmDeleteItems() {
+    if (!deleteRequest) return;
+
+    const sourcePaths = getUniqueSourcePaths(deleteRequest.items);
+    if (sourcePaths.length === 0) {
+      setDeleteRequest(null);
+      return;
+    }
+
+    const nextItems = items.filter((item) => !sourcePaths.includes(item.source_path));
+    const removedRecords = items.length - nextItems.length;
+    const removedSourceSet = new Set(sourcePaths);
+
+    setItems(nextItems);
+    setRecordTags((currentTags) => {
+      const nextTags = { ...currentTags };
+      items.forEach((item) => {
+        if (removedSourceSet.has(item.source_path)) {
+          delete nextTags[getRecordKey(item)];
+        }
+      });
+      return nextTags;
+    });
+    setSelectedPoint((currentPoint) => {
+      if (!currentPoint) return currentPoint;
+      const remainingItems = currentPoint.items.filter((item) => !removedSourceSet.has(item.source_path));
+      if (remainingItems.length === 0) return null;
+      if (currentPoint.isUnknown) return buildUnknownPoint(remainingItems);
+      return buildDatePoint(currentPoint.id, remainingItems, profile?.birthDate);
+    });
+    setDeleteRequest(null);
+    persistArchiveState(scannedFoldersRef.current, nextItems);
+    showTemporaryStatus(
+      `앱 목록에서 파일 ${sourcePaths.length.toLocaleString()}개, 기록 ${removedRecords.toLocaleString()}개를 제거했습니다. 원본 파일은 삭제하지 않았습니다.`
+    );
+  }
+
+  function classifyUnknownItem(item: ArchiveItem, nextKind: ArchiveKind, nextDate: string) {
+    if (!isFullDate(nextDate)) {
+      setStatus("날짜를 YYYY-MM-DD 형식으로 먼저 지정해 주세요.");
+      return;
+    }
+
+    const nextItems = items.map((currentItem) =>
+      currentItem.path === item.path
+        ? {
+            ...currentItem,
+            kind: nextKind,
+            date: nextDate
+          }
+        : currentItem
+    );
+
+    setItems(nextItems);
+    persistArchiveState(scannedFoldersRef.current, nextItems);
+    setStatus(`${item.name} 파일을 ${KIND_LABEL[nextKind]} 기록으로 분류했습니다.`);
+  }
+
+  async function chooseFolder() {
+    const selected = await open({
+      directory: true,
+      multiple: false,
+      title: "LifeLine 기록 폴더 선택"
+    });
+
+    if (typeof selected === "string") {
+      setScanPath(selected);
+      setStatus("폴더를 선택했습니다. 적용을 누르면 시간선에 기록이 올라갑니다.");
+    }
+  }
+
+  async function applyScanPath() {
+    const trimmedPath = scanPath.trim();
+    const normalizedPath = normalizeFolderPath(trimmedPath);
+
+    if (!trimmedPath) {
+      setStatus("먼저 적용할 폴더를 선택해 주세요.");
+      return;
+    }
+
+    const isRescan = scannedFolders.some((folder) => isSameFolder(folder, normalizedPath));
+
+    setIsScanning(true);
+    analysisRunRef.current += 1;
+    setAnalysisProgress(null);
+    setScanProgress({ processed: 0, total: 0, current_path: "" });
+    setStatus("폴더를 적용하는 중입니다. PDF 일기도 읽기 때문에 큰 폴더는 조금 걸릴 수 있어요.");
+
+    try {
+      const result = await invoke<ScanResult>("scan_directory", {
+        path: trimmedPath,
+        diaryPatterns: settings.diaryPatterns
+      });
+      const scannedItems = result.items;
+
+      const pendingDiaryCount = getPendingDiarySources(scannedItems).length;
+      const baseItems = isRescan
+        ? items.filter((item) => !isPathInsideFolder(item.source_path || item.path, normalizedPath))
+        : items;
+      const nextItems = mergeArchiveItems(baseItems, scannedItems);
+      const addedCount = Math.max(0, nextItems.length - baseItems.length);
+      const nextFolders = isRescan ? scannedFolders : [...scannedFolders, normalizedPath];
+      const totalDatedCount = nextItems.filter((item) => item.date !== "unknown").length;
+
+      setItems(nextItems);
+      setScanLog((currentLog) => [...result.log, ...currentLog].slice(0, 500));
+      setScannedFolders(nextFolders);
+      setTransitionDirection("forward");
+      setDrillTransition(null);
+      setMode("year");
+      setTimelineView("line");
+      setSelectedYear(null);
+      setSelectedMonth(null);
+      setSelectedPoint(null);
+      setBackDestination(null);
+      setScanProgress(null);
+      setIsPathPanelOpen(false);
+      showTemporaryStatus(
+        addedCount === 0
+          ? `변경사항 없음. 현재 시간선에는 ${totalDatedCount.toLocaleString()}개의 날짜 기록이 있습니다.`
+          : `${isRescan ? "기존 폴더에서 " : ""}${addedCount.toLocaleString()}개의 새 기록을 추가했고, 현재 시간선에는 ${totalDatedCount.toLocaleString()}개의 날짜 기록이 있습니다.${scannedItems.length > addedCount ? ` 중복 의심 기록 ${scannedItems.length - addedCount}개는 건너뛰었습니다.` : ""}${pendingDiaryCount > 0 ? ` 일기 PDF ${pendingDiaryCount.toLocaleString()}개는 뒤에서 분석합니다.` : ""}`
+      );
+      persistArchiveState(nextFolders, nextItems);
+      startDiaryAnalysis(scannedItems);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    } finally {
+      setIsScanning(false);
+    }
+  }
+
+  async function startDiaryAnalysis(scanItems: ArchiveItem[]) {
+    const diarySources = getPendingDiarySources(scanItems);
+    const runId = analysisRunRef.current + 1;
+    analysisRunRef.current = runId;
+
+    if (diarySources.length === 0) {
+      setAnalysisProgress(null);
+      return;
+    }
+
+    for (const [index, sourcePath] of diarySources.entries()) {
+      if (analysisRunRef.current !== runId) return;
+
+      setAnalysisProgress({
+        processed: index,
+        total: diarySources.length,
+        current_path: sourcePath
+      });
+
+      try {
+        const analyzedItems = await invoke<ArchiveItem[]>("analyze_diary_file", {
+          path: sourcePath
+        });
+
+        if (analysisRunRef.current !== runId) return;
+
+        setItems((currentItems) => {
+          const nextItems = replaceDiarySourceItems(currentItems, sourcePath, analyzedItems);
+          persistArchiveState(scannedFoldersRef.current, nextItems);
+          return nextItems;
+        });
+      } catch {
+        // A broken PDF should not stop the rest of the archive from becoming usable.
+      }
+    }
+
+    if (analysisRunRef.current === runId) {
+      setAnalysisProgress({
+        processed: diarySources.length,
+        total: diarySources.length,
+        current_path: "done"
+      });
+      window.setTimeout(() => {
+        if (analysisRunRef.current === runId) setAnalysisProgress(null);
+      }, 900);
+      setStatus(`일기 PDF ${diarySources.length.toLocaleString()}개 분석을 마쳤습니다. 다음 스캔부터는 캐시를 사용합니다.`);
+    }
+  }
+
+  function removeAppliedFolder(folder: string) {
+    const nextFolders = scannedFolders.filter((currentFolder) => !isSameFolder(currentFolder, folder));
+    const nextItems = items.filter((item) => !isPathInsideFolder(item.source_path, folder));
+
+    analysisRunRef.current += 1;
+    setAnalysisProgress(null);
+    setItems(nextItems);
+    setScannedFolders(nextFolders);
+    setTransitionDirection("backward");
+    setDrillTransition(null);
+    setMode("year");
+    setTimelineView("line");
+    setSelectedYear(null);
+    setSelectedMonth(null);
+    setSelectedPoint(null);
+    setBackDestination(null);
+    persistArchiveState(nextFolders, nextItems);
+    setStatus(`폴더를 목록에서 뺐습니다. 현재 ${nextItems.length.toLocaleString()}개의 기록이 남아 있습니다.`);
+  }
+
+  function selectPoint(point: TimelinePoint) {
+    playAppSound(SOUND_PATHS.timelineClick, 0.52);
+    setBackDestination(null);
+
+    if (point.isUnknown) {
+      setSelectedPoint(point);
+      return;
+    }
+
+    if (mode === "year") {
+      drillInto(point, () => {
+        setSelectedYear(point.id);
+        setSelectedMonth(null);
+        setSelectedPoint(null);
+        setTimelineView("line");
+        setMode("month");
+      });
+      return;
+    }
+
+    if (mode === "month") {
+      drillInto(point, () => {
+        setSelectedMonth(point.id.slice(5, 7));
+        setSelectedPoint(null);
+        setTimelineView("line");
+        setMode("day");
+      });
+      return;
+    }
+
+    drillInto(point, () => {
+      setSelectedPoint(point);
+    });
+  }
+
+  function openEventDate(event: LifeEvent) {
+    if (!isFullDate(event.date)) return;
+    playAppSound(SOUND_PATHS.timelineClick, 0.48);
+    setBackDestination("home");
+
+    if (drillTimer.current) {
+      window.clearTimeout(drillTimer.current);
+      drillTimer.current = null;
+    }
+
+    const [year, month] = event.date.split("-");
+    const dayItems = items.filter((item) => item.date === event.date);
+
+    setTransitionDirection("forward");
+    setDrillTransition(null);
+    setTimelineView("line");
+    setSelectedYear(year);
+    setSelectedMonth(month);
+    setMode("day");
+    setSelectedPoint(buildDatePoint(event.date, dayItems, profile?.birthDate));
+  }
+
+  function drillInto(point: TimelinePoint, next: () => void) {
+    if (drillTimer.current) window.clearTimeout(drillTimer.current);
+
+    setTransitionDirection("forward");
+    setDrillTransition({ id: point.id, position: point.position });
+
+    drillTimer.current = window.setTimeout(() => {
+      next();
+      setDrillTransition(null);
+      drillTimer.current = null;
+    }, DRILL_DURATION_MS);
+  }
+
+  function goBack() {
+    setTransitionDirection("backward");
+    setDrillTransition(null);
+
+    if (selectedPoint) {
+      setSelectedPoint(null);
+      if (backDestination) {
+        if (backDestination === "today") {
+          setIsTodayMemoriesOpen(true);
+        }
+        setBackDestination(null);
+        setMode("year");
+        setTimelineView("line");
+        setSelectedYear(null);
+        setSelectedMonth(null);
+      }
+      return;
+    }
+
+    if (mode === "day") {
+      setMode("month");
+      setTimelineView("line");
+      setSelectedMonth(null);
+      return;
+    }
+
+    if (mode === "month") {
+      setMode("year");
+      setTimelineView("line");
+      setSelectedYear(null);
+    }
+  }
+
+  function updateArchiveFilter(nextFilter: ArchiveFilter) {
+    setFilter(nextFilter);
+    setTransitionDirection("backward");
+    setDrillTransition(null);
+    setMode("year");
+    setTimelineView("line");
+    setSelectedYear(null);
+    setSelectedMonth(null);
+    setSelectedPoint(null);
+    setBackDestination(null);
+  }
+
+  function switchLifeViewMode(nextMode: LifeViewMode) {
+    setLifeViewMode(nextMode);
+    setTransitionDirection(nextMode === "map" ? "backward" : "forward");
+    setDrillTransition(null);
+    setSelectedPoint(null);
+    setBackDestination(null);
+
+    if (nextMode === "map") {
+      setMode("year");
+      setTimelineView("line");
+      setSelectedYear(null);
+      setSelectedMonth(null);
+    }
+  }
+
+  function moveCalendarMonth(offset: number) {
+    if (!selectedYear || !selectedMonth) return;
+
+    const nextDate = new Date(Number(selectedYear), Number(selectedMonth) - 1 + offset, 1);
+    setSelectedYear(String(nextDate.getFullYear()));
+    setSelectedMonth(String(nextDate.getMonth() + 1).padStart(2, "0"));
+    setSelectedPoint(null);
+  }
+
+  function moveTimelineTravelPage(offset: number) {
+    setTimelineTravelPage((currentPage) => Math.max(0, Math.min(maxTimelineTravelPage, currentPage + offset)));
+  }
+
+  function changeCalendarMonth(year: number, month: number) {
+    setSelectedYear(String(year));
+    setSelectedMonth(String(month).padStart(2, "0"));
+    setSelectedPoint(null);
+    setBackDestination(null);
+  }
+
+  function addLifeEvent(event: Omit<LifeEvent, "id" | "createdAt">) {
+    setLifeEvents((currentEvents) =>
+      [
+        ...currentEvents,
+        {
+          ...event,
+          scope: event.scope ?? "major",
+          id: createLifeEventId(),
+          createdAt: new Date().toISOString()
+        }
+      ].sort((left, right) => left.date.localeCompare(right.date))
+    );
+    setStatus(`${event.date}을 중요한 날로 표시했습니다.`);
+  }
+
+  function removeLifeEvent(id: string) {
+    setLifeEvents((currentEvents) => currentEvents.filter((event) => event.id !== id));
+  }
+
+  function updateLifeEvent(id: string, updates: Pick<LifeEvent, "title" | "description">) {
+    const title = updates.title.trim();
+    if (!title) {
+      setStatus("중요한 날 이름은 비워둘 수 없습니다.");
+      return;
+    }
+
+    setLifeEvents((currentEvents) =>
+      currentEvents.map((event) =>
+        event.id === id
+          ? {
+              ...event,
+              title,
+              description: updates.description.trim()
+            }
+          : event
+      )
+    );
+    setStatus("중요한 날 이름을 수정했습니다.");
+  }
+
+  function openArchiveItemDate(item: ArchiveItem, options?: { backDestination?: BackDestination }) {
+    setIsSettingsOpen(false);
+    setIsTodayMemoriesOpen(false);
+    setBackDestination(options?.backDestination ?? null);
+
+    if (item.date === "unknown") {
+      setSelectedPoint(buildUnknownPoint([item]));
+      return;
+    }
+
+    const [year, month] = item.date.split("-");
+    const dayItems = items.filter((currentItem) => currentItem.date === item.date);
+
+    setTransitionDirection("forward");
+    setDrillTransition(null);
+    setTimelineView("line");
+    setSelectedYear(year);
+    setSelectedMonth(month);
+    setMode("day");
+    setSelectedPoint(buildDatePoint(item.date, dayItems, profile?.birthDate));
+  }
+
+  function addRecordTag(item: ArchiveItem, tag: string) {
+    const normalizedTag = tag.trim();
+    if (!normalizedTag) return;
+
+    setRecordTags((currentTags) => {
+      const key = getRecordKey(item);
+      const existing = currentTags[key] ?? [];
+      if (existing.some((value) => value.toLowerCase() === normalizedTag.toLowerCase())) return currentTags;
+
+      return {
+        ...currentTags,
+        [key]: [...existing, normalizedTag]
+      };
+    });
+  }
+
+  function removeRecordTag(item: ArchiveItem, tag: string) {
+    setRecordTags((currentTags) => {
+      const key = getRecordKey(item);
+      const nextTags = (currentTags[key] ?? []).filter((value) => value !== tag);
+      const nextMap = { ...currentTags };
+
+      if (nextTags.length === 0) {
+        delete nextMap[key];
+      } else {
+        nextMap[key] = nextTags;
+      }
+
+      return nextMap;
+    });
+  }
+
+  async function exportBackup() {
+    const target = await save({
+      title: "LifeLine 백업 저장",
+      defaultPath: `lifeline-backup-${toDateInputValue(new Date())}.json`,
+      filters: [{ name: "LifeLine Backup", extensions: ["json"] }]
+    });
+
+    if (!target) return;
+
+    const payload: BackupPayload = {
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      archive: { folders: scannedFolders, items },
+      profile,
+      events: lifeEvents,
+      settings: sanitizeSettingsForBackup(settings),
+      scanLog,
+      recordTags
+    };
+
+    await invoke("write_text_file", {
+      path: target,
+      content: JSON.stringify(payload, null, 2)
+    });
+    setStatus("백업 파일을 저장했습니다.");
+  }
+
+  async function importBackup() {
+    const selected = await open({
+      multiple: false,
+      title: "LifeLine 백업 불러오기",
+      filters: [{ name: "LifeLine Backup", extensions: ["json"] }]
+    });
+
+    if (typeof selected !== "string") return;
+
+    const rawBackup = await invoke<string>("read_text_file", { path: selected });
+    const backup = JSON.parse(rawBackup) as Partial<BackupPayload>;
+
+    if (!backup.archive?.items || !backup.archive.folders) {
+      setStatus("올바른 LifeLine 백업 파일이 아닙니다.");
+      return;
+    }
+
+    const restoredItems = dedupeArchiveItems(backup.archive.items);
+
+    setItems(restoredItems);
+    setScannedFolders(backup.archive.folders);
+    setLifeEvents(backup.events ?? []);
+    setSettings(normalizeAppSettings(backup.settings));
+    setScanLog(backup.scanLog ?? []);
+    setRecordTags(backup.recordTags ?? {});
+
+    if (backup.profile) {
+      setProfile(backup.profile);
+      saveLifeProfile(backup.profile);
+    }
+
+    await persistArchiveState(backup.archive.folders, restoredItems);
+    setSelectedPoint(null);
+    setBackDestination(null);
+    setMode("year");
+    setTimelineView("line");
+    setSelectedYear(null);
+    setSelectedMonth(null);
+    setStatus("백업을 복원했습니다.");
+  }
+
+  async function importCalendarIcs() {
+    const selected = await open({
+      multiple: false,
+      title: "네이버 캘린더 .ics 가져오기",
+      filters: [{ name: "Calendar", extensions: ["ics"] }]
+    });
+
+    if (typeof selected !== "string") return;
+
+    try {
+      const calendarText = await invoke<string>("read_text_file", { path: selected });
+      const calendarItems = parseIcsCalendarItems(calendarText, selected);
+
+      if (calendarItems.length === 0) {
+        setStatus("가져올 수 있는 일정이 없습니다.");
+        return;
+      }
+
+      const nextItems = mergeArchiveItems(items, calendarItems);
+      const addedCount = Math.max(0, nextItems.length - items.length);
+      setItems(nextItems);
+      await persistArchiveState(scannedFolders, nextItems);
+      setStatus(
+        addedCount === 0
+          ? "이미 가져온 캘린더 일정입니다."
+          : `캘린더 일정 ${addedCount.toLocaleString()}개를 LifeLine에 가져왔습니다.`
+      );
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function importSupportedFiles(format: SupportedFileFormat, mode: "file" | "directory" = "file") {
+    const selected = await open({
+      directory: mode === "directory",
+      multiple: true,
+      title: mode === "directory" ? `${format.title} 폴더 추가` : `${format.title} 파일 추가`,
+      filters: mode === "file" ? [{ name: format.title, extensions: format.extensions }] : undefined
+    });
+
+    const paths = Array.isArray(selected) ? selected : typeof selected === "string" ? [selected] : [];
+    if (paths.length === 0) return;
+
+    setStatus(`${format.title} ${mode === "directory" ? "폴더" : "파일"}을 추가하는 중입니다.`);
+
+    try {
+      const result = await invoke<ScanResult>("scan_files", {
+        paths,
+        diaryPatterns: settings.diaryPatterns,
+        forcedKind: format.forcedKind
+      });
+      const scannedItems = result.items;
+      const pendingDiaryCount = getPendingDiarySources(scannedItems).length;
+      const nextItems = mergeArchiveItems(items, scannedItems);
+      const addedCount = Math.max(0, nextItems.length - items.length);
+      const skippedCount = Math.max(0, scannedItems.length - addedCount);
+
+      setItems(nextItems);
+      setScanLog((currentLog) => [...result.log, ...currentLog].slice(0, 500));
+      setFilter(EMPTY_FILTER);
+      setSearchQuery("");
+      setSearchHits([]);
+      setSearchError(null);
+      setIsSearchLoading(false);
+      setTransitionDirection("forward");
+      setDrillTransition(null);
+      setMode("year");
+      setTimelineView("line");
+      setSelectedYear(null);
+      setSelectedMonth(null);
+      setSelectedPoint(null);
+      setBackDestination(null);
+      await persistArchiveState(scannedFoldersRef.current, nextItems);
+      startDiaryAnalysis(scannedItems);
+
+      showTemporaryStatus(
+        addedCount === 0
+          ? `${format.title}에서 새로 추가된 기록이 없습니다.${skippedCount > 0 ? ` 중복으로 보이는 기록 ${skippedCount.toLocaleString()}개는 건너뛰었습니다.` : ""}`
+          : `${format.title} 기록 ${addedCount.toLocaleString()}개를 추가했습니다.${pendingDiaryCount > 0 ? ` PDF 일기 ${pendingDiaryCount.toLocaleString()}개는 이어서 분석합니다.` : ""}`
+      );
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function showDatabasePath() {
+    try {
+      const path = await invoke<string>("get_database_path");
+      await invoke("reveal_path", { path });
+      setStatus("DB 파일이 있는 폴더를 열었습니다.");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  function startLifeWithProfile(nextProfile: LifeProfile) {
+    saveLifeProfile(nextProfile);
+    setProfile(nextProfile);
+    setIntroState("intro");
+  }
+
+  if (introState === "setup") {
+    return <ProfileSetup onStart={startLifeWithProfile} />;
+  }
+
+  return (
+    <>
+    <main className={`lifeline-stage app-main ${introState === "intro" ? "intro-playing" : "ready-main"}`}>
+      <header className="topbar">
+        <div>
+          <p className="kicker">LifeLine</p>
+          <h1>개인 생애 아카이브</h1>
+          <p className="topbar-subtitle">사진, 일기, 채팅, 영상을 날짜별로 정리합니다.</p>
+        </div>
+
+        <div className="path-control" ref={pathControlRef}>
+          <button
+            type="button"
+            className="path-toggle"
+            onClick={() => setIsPathPanelOpen((isOpen) => !isOpen)}
+          >
+            <span>경로 설정</span>
+            <small>{summarizePath(scanPath)}</small>
+          </button>
+
+          {isPathPanelOpen ? (
+            <div className="path-panel">
+              <label htmlFor="scan-path">기록 폴더</label>
+              <div className="path-picker-row">
+                <input
+                  id="scan-path"
+                  value={scanPath}
+                  onChange={(event) => setScanPath(event.target.value)}
+                  placeholder="기록 폴더 경로"
+                />
+                <button type="button" className="ghost-button" onClick={chooseFolder}>
+                  선택
+                </button>
+              </div>
+              <div className="path-actions">
+                <button type="button" onClick={applyScanPath} disabled={isScanning}>
+                  {isScanning ? "적용 중" : "적용"}
+                </button>
+              </div>
+              <p>적용하면 이 폴더의 기록으로 시간선을 새로 구성합니다. 이미 적용한 폴더는 다시 적용하지 않습니다.</p>
+              <ScannedFolderList folders={scannedFolders} onRemove={removeAppliedFolder} />
+            </div>
+          ) : null}
+        </div>
+
+        <button type="button" className="settings-toggle" onClick={() => setIsSettingsOpen(true)} aria-label="설정 열기">
+          ⚙
+        </button>
+
+        {isScanning ? <ProgressMeter progress={scanProgress} /> : null}
+        {!isScanning && analysisProgress ? <AnalysisMeter progress={analysisProgress} /> : null}
+      </header>
+
+      {isFilterOpen ? (
+        <FilterPanel
+          filter={filter}
+          itemCount={visibleItems.length}
+          searchQuery={searchQuery}
+          searchHits={searchHits}
+          searchItems={visibleItems}
+          isSearchLoading={isSearchLoading}
+          searchError={searchError}
+          onChange={updateArchiveFilter}
+          onSearchChange={setSearchQuery}
+          onOpenItem={(item) => {
+            setIsFilterOpen(false);
+            openArchiveItemDate(item);
+          }}
+          onClose={() => setIsFilterOpen(false)}
+          onApply={applySearchAsFilter}
+          onReset={clearArchiveFilter}
+        />
+      ) : null}
+
+      {isEventPanelOpen ? (
+        <EventPanel
+          scope={mode === "year" ? "major" : "minor"}
+          onAdd={(event) => {
+            addLifeEvent(event);
+            setIsEventPanelOpen(false);
+          }}
+          onClose={() => setIsEventPanelOpen(false)}
+        />
+      ) : null}
+
+      {isSettingsOpen ? (
+        <SettingsPanel
+          settings={settings}
+          items={items}
+          scannedFolders={scannedFolders}
+          scanLog={scanLog}
+          duplicateGroups={duplicateGroups}
+          recordTags={recordTags}
+          onClose={() => setIsSettingsOpen(false)}
+          onSettingsChange={(partialSettings) => setSettings((currentSettings) => ({ ...currentSettings, ...partialSettings }))}
+          onExportBackup={exportBackup}
+          onImportBackup={importBackup}
+          onImportCalendarIcs={importCalendarIcs}
+          onImportSupportedFiles={importSupportedFiles}
+          onShowDatabasePath={showDatabasePath}
+          onOpenItem={openArchiveItemDate}
+          onClearScanLog={() => setScanLog([])}
+          onReplayIntro={replayIntroFromStart}
+          onResetApp={resetLifeLineToFirstRun}
+        />
+      ) : null}
+
+      {isTodayMemoriesOpen ? (
+        <TodayMemoriesPanel
+          memories={todayMemories}
+          onClose={() => setIsTodayMemoriesOpen(false)}
+          onOpenItem={(item) => openArchiveItemDate(item, { backDestination: "today" })}
+        />
+      ) : null}
+
+      {isUnknownFilesOpen ? (
+        <UnknownFilesPanel
+          items={unknownItems}
+          onClose={() => setIsUnknownFilesOpen(false)}
+          onClassifyItem={classifyUnknownItem}
+          onRequestDelete={requestDeleteItems}
+        />
+      ) : null}
+
+      {deleteRequest ? (
+        <DeleteConfirmModal
+          items={deleteRequest.items}
+          onCancel={() => setDeleteRequest(null)}
+          onConfirm={confirmDeleteItems}
+        />
+      ) : null}
+
+      <section className="void-space">
+        {!selectedPoint && unknownItems.length > 0 ? (
+          <UnknownDock items={unknownItems} onOpen={() => setIsUnknownFilesOpen(true)} />
+        ) : null}
+        {!selectedPoint ? (
+          <TodayMemoryDock count={todayMemories.length} onOpen={() => setIsTodayMemoriesOpen(true)} />
+        ) : null}
+        {selectedPoint ? (
+          <DayDetail
+            point={selectedPoint}
+            events={getEventsForPoint(selectedPoint, lifeEvents)}
+            recordTags={recordTags}
+            onBack={goBack}
+            onAddEvent={addLifeEvent}
+            onUpdateEvent={updateLifeEvent}
+            onRemoveEvent={removeLifeEvent}
+            onAddTag={addRecordTag}
+            onRemoveTag={removeRecordTag}
+            onRequestDelete={requestDeleteItems}
+          />
+        ) : (
+          <>
+            <div className="timeline-meta">
+              <button type="button" onClick={goBack} disabled={mode === "year"}>
+                뒤로
+              </button>
+              <span>{renderModeLabel(mode, selectedYear, selectedMonth)}</span>
+              <div className="life-view-switch" aria-label="생애 보기 모드">
+                <button
+                  type="button"
+                  data-active={lifeViewMode === "travel" ? "true" : "false"}
+                  onClick={() => switchLifeViewMode("travel")}
+                >
+                  시간 여행
+                </button>
+                <button
+                  type="button"
+                  data-active={lifeViewMode === "map" ? "true" : "false"}
+                  onClick={() => switchLifeViewMode("map")}
+                >
+                  생애 지도
+                </button>
+              </div>
+              <button
+                type="button"
+                className="view-toggle"
+                onClick={() => setIsFilterOpen(true)}
+              >
+                필터{activeFilterCount > 0 ? ` ${activeFilterCount}` : ""}
+              </button>
+              <button
+                type="button"
+                className="view-toggle event-add-toggle"
+                onClick={() => setIsEventPanelOpen(true)}
+              >
+                중요한 날 추가
+              </button>
+              {mode === "day" ? (
+                <button
+                  type="button"
+                  className="view-toggle"
+                  onClick={() => setTimelineView((view) => (view === "line" ? "calendar" : "line"))}
+                >
+                  {timelineView === "line" ? "달력형식으로 보기" : "시간선으로 보기"}
+                </button>
+              ) : null}
+              <small>{archiveRange}</small>
+            </div>
+
+            {isExpandedYearTimeline && lifeViewMode === "travel" ? (
+              <div className="timeline-travel-controls" aria-label="시간선 이동">
+                <button type="button" onClick={() => moveTimelineTravelPage(-1)} disabled={timelineTravelPage === 0}>
+                  ← 과거로
+                </button>
+                <span>{timelineTravelPage === 0 ? "삶의 시작 쪽" : timelineTravelPage >= maxTimelineTravelPage ? "오늘 현재 쪽" : `${timelineTravelPage + 1}/${timelineTravelPageCount}`}</span>
+                <button
+                  type="button"
+                  onClick={() => moveTimelineTravelPage(1)}
+                  disabled={timelineTravelPage >= maxTimelineTravelPage}
+                >
+                  현재로 →
+                </button>
+              </div>
+            ) : null}
+
+            {mode === "day" && timelineView === "calendar" && selectedYear && selectedMonth ? (
+              <CalendarView
+                year={Number(selectedYear)}
+                month={Number(selectedMonth)}
+                points={points}
+                archiveItems={datedItems}
+                onSelect={(point) => {
+                  setBackDestination(null);
+                  setSelectedPoint(point);
+                }}
+                onMoveMonth={moveCalendarMonth}
+                onChangeMonth={changeCalendarMonth}
+              />
+            ) : isLifeMapMode ? (
+              <LifeMapView
+                points={points}
+                events={lifeEvents}
+                focus={lifeMapFocus}
+                onSelect={selectPoint}
+                onOpenDate={openEventDate}
+              />
+            ) : (
+              <div
+                className={`timeline-wrap ${transitionDirection === "forward" ? "zoom-forward" : "zoom-backward"}`}
+                data-drilling={drillTransition ? "true" : "false"}
+                data-expanded={isExpandedYearTimeline ? "true" : "false"}
+                data-mode={mode}
+                key={`${mode}-${selectedYear ?? "all"}-${selectedMonth ?? "all"}`}
+                aria-label="LifeLine timeline"
+              >
+                <div className="horizon-line" />
+                <div className="horizon-glow" />
+                <span className="present-label">오늘 현재</span>
+                {mode === "year" || mode === "month" || mode === "day" ? (
+                  <TimelineEventMarkers
+                    events={lifeEvents}
+                    points={points}
+                    mode={mode}
+                    selectedYear={selectedYear}
+                    travelPage={isExpandedYearTimeline ? timelineTravelPage : 0}
+                    travelPageCount={isExpandedYearTimeline ? timelineTravelPageCount : 1}
+                    onOpenDate={openEventDate}
+                  />
+                ) : null}
+
+                {points.map((point, index) => {
+                  const displayPosition = isExpandedYearTimeline
+                    ? getTimelineDisplayPosition(point.position, timelineTravelPage, timelineTravelPageCount)
+                    : point.position;
+                  const isPageVisible = isTimelineDisplayPositionVisible(displayPosition);
+
+                  return (
+                  <button
+                    type="button"
+                    className="time-signal"
+                    data-side={point.side}
+                    data-drill={getDrillState(point, drillTransition)}
+                    data-unknown={point.isUnknown ? "true" : "false"}
+                    data-birth={point.isBirth ? "true" : "false"}
+                    data-heat={point.heatLevel}
+                    data-has-music={point.kinds.includes("music") ? "true" : "false"}
+                    data-page-visible={isPageVisible ? "true" : "false"}
+                    ref={point.isBirth ? birthSignalRef : undefined}
+                    key={point.id}
+                    onClick={() => selectPoint(point)}
+                    disabled={Boolean(drillTransition) || !isPageVisible || (point.count === 0 && !point.isBirth)}
+                    style={{
+                      left: `${displayPosition}%`,
+                      "--signal-index": index,
+                      "--stem-height": `${point.stemHeight}px`,
+                      "--push-distance": `${getPushDistance(point, drillTransition)}px`
+                    } as CSSProperties}
+                    title={getPointTitle(point)}
+                  >
+                    <span className="signal-stem" />
+                    <span className="signal-core" />
+                    {point.isBirth ? <span className="birth-mark">태어난 날</span> : null}
+                    {point.kinds.length > 0 ? (
+                      <span className="signal-kind-marks" aria-label={getKindMarkTitle(point.kinds)}>
+                        {point.kinds.map((kind) => (
+                          <span className="signal-kind-mark" data-kind={kind} key={kind} title={KIND_LABEL[kind]} />
+                        ))}
+                      </span>
+                    ) : null}
+                    <span className="signal-label">{point.label}</span>
+                    <span className="signal-count">{point.isBirth ? "시작" : point.count || ""}</span>
+                  </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {status ? <p className="status-line">{status}</p> : null}
+            {startupNotice ? <p className="startup-status-line">{startupNotice}</p> : null}
+          </>
+        )}
+      </section>
+    </main>
+    {introState === "intro" && profile ? (
+      <BirthIntro profile={profile} birthOffset={introBirthOffset} onSkip={() => setIntroState("ready")} />
+    ) : null}
+    </>
+  );
+}
+
+function ProfileSetup({ onStart }: { onStart: (profile: LifeProfile) => void }) {
+  const [name, setName] = useState("준식");
+  const [birthDate, setBirthDate] = useState("1995-09-02");
+  const [error, setError] = useState("");
+
+  function submitProfile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmedName = name.trim();
+
+    if (!trimmedName || !birthDate) {
+      setError("이름과 생년월일을 모두 적어주세요.");
+      return;
+    }
+
+    onStart({ name: trimmedName, birthDate });
+  }
+
+  return (
+    <main className="lifeline-stage onboarding-stage">
+      <section className="profile-card">
+        <p className="kicker">LifeLine Origin</p>
+        <h1>너의 시간선이 시작되는 순간</h1>
+        <p>이름과 생일을 넣으면, 그날에서부터 LifeLine이 펼쳐집니다.</p>
+
+        <form onSubmit={submitProfile}>
+          <label>
+            <span>이름</span>
+            <input value={name} onChange={(event) => setName(event.target.value)} placeholder="이름" />
+          </label>
+          <label>
+            <span>생년월일</span>
+            <input type="date" value={birthDate} onChange={(event) => setBirthDate(event.target.value)} />
+          </label>
+          {error ? <strong>{error}</strong> : null}
+          <button type="submit">시간선 시작하기</button>
+        </form>
+      </section>
+    </main>
+  );
+}
+
+function BirthIntro({
+  profile,
+  birthOffset,
+  onSkip
+}: {
+  profile: LifeProfile;
+  birthOffset: { x: number; y: number };
+  onSkip: () => void;
+}) {
+  const birthLabel = formatKoreanDate(profile.birthDate);
+
+  return (
+    <main
+      className="lifeline-stage birth-intro-stage"
+      style={
+        {
+          "--intro-birth-target-x": `${birthOffset.x}px`,
+          "--intro-birth-target-y": `${birthOffset.y}px`
+        } as CSSProperties
+      }
+    >
+      <button type="button" className="intro-skip" onClick={onSkip}>
+        건너뛰기
+      </button>
+      <section className="birth-intro">
+        <span className="origin-travel-point" aria-hidden="true" />
+        <div className="birth-singularity">
+          <i />
+          <b />
+        </div>
+        <p className="kicker">{birthLabel}</p>
+        <h1>{profile.name}의 시간</h1>
+        <p className="birth-intro-caption">한 점에서 오른쪽으로 펼쳐집니다.</p>
+      </section>
+    </main>
+  );
+}
+
+function TimelineEventMarkers({
+  events,
+  points,
+  mode,
+  selectedYear,
+  travelPage,
+  travelPageCount,
+  onOpenDate
+}: {
+  events: LifeEvent[];
+  points: TimelinePoint[];
+  mode: TimelineMode;
+  selectedYear: string | null;
+  travelPage: number;
+  travelPageCount: number;
+  onOpenDate: (event: LifeEvent) => void;
+}) {
+  if (events.length === 0) return null;
+
+  const markers = buildEventMarkers(events, points, mode, selectedYear);
+  if (markers.length === 0) return null;
+
+  return (
+    <span className="event-marker-layer" aria-label="중요한 순간">
+      {markers.slice(0, 8).map(({ event, position, side, tone }, index) => {
+        const displayPosition =
+          travelPageCount > 1 ? getTimelineDisplayPosition(position, travelPage, travelPageCount) : position;
+        if (!isTimelineDisplayPositionVisible(displayPosition)) return null;
+
+        return (
+          <span
+            className="event-branch"
+            data-importance={event.importance}
+            data-index={index % 3}
+            data-side={side}
+            data-tone={tone}
+            key={event.id}
+            style={{ left: `${displayPosition}%`, "--event-index": index } as CSSProperties}
+          >
+            <i />
+            <button type="button" className="event-branch-text" onClick={() => onOpenDate(event)}>
+              <strong>{event.title}</strong>
+              <small>{event.date.slice(5)}</small>
+            </button>
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
+function LifeMapView({
+  points,
+  events,
+  focus,
+  onSelect,
+  onOpenDate
+}: {
+  points: TimelinePoint[];
+  events: LifeEvent[];
+  focus: { left: number; width: number };
+  onSelect: (point: TimelinePoint) => void;
+  onOpenDate: (event: LifeEvent) => void;
+}) {
+  const importantEvents = events
+    .filter((event) => isFullDate(event.date) && event.scope !== "minor")
+    .sort((left, right) => left.date.localeCompare(right.date));
+  const eventsByYear = importantEvents.reduce<Map<string, LifeEvent[]>>((groups, event) => {
+    const year = event.date.slice(0, 4);
+    groups.set(year, [...(groups.get(year) ?? []), event]);
+    return groups;
+  }, new Map());
+
+  return (
+    <section className="life-map-view" aria-label="생애 지도">
+      <div className="life-map-header">
+        <span>Birth</span>
+        <strong>생애 지도</strong>
+        <span>Now</span>
+      </div>
+      <div className="life-map-field">
+        <span
+          className="life-map-focus"
+          style={{
+            left: `${focus.left}%`,
+            width: `${focus.width}%`
+          }}
+        />
+        <span className="life-map-thread" />
+        {points.map((point, index) => {
+          const yearEvents = eventsByYear.get(point.id) ?? [];
+          const shouldShowLabel =
+            point.isBirth || point.heatLevel === "peak" || point.heatLevel === "high" || index % 5 === 0;
+
+          return (
+            <button
+              type="button"
+              className="life-map-star"
+              data-birth={point.isBirth ? "true" : "false"}
+              data-heat={point.heatLevel}
+              data-show-label={shouldShowLabel ? "true" : "false"}
+              disabled={point.count === 0 && !point.isBirth && yearEvents.length === 0}
+              key={point.id}
+              onClick={() => onSelect(point)}
+              style={{
+                left: `${point.position}%`,
+                top: `${getLifeMapStarTop(index, point)}%`,
+                "--signal-index": index
+              } as CSSProperties}
+              title={getPointTitle(point)}
+            >
+              <i />
+              <span>{point.label}</span>
+              {yearEvents.length > 0 ? <b>{yearEvents.length}</b> : null}
+            </button>
+          );
+        })}
+        {importantEvents.slice(0, 14).map((event, index) => {
+          const position = getLifeMapEventPosition(points, event.date);
+          if (position === null) return null;
+
+          return (
+            <button
+              type="button"
+              className="life-map-event"
+              data-importance={event.importance}
+              key={event.id}
+              onClick={() => onOpenDate(event)}
+              style={{
+                left: `${position}%`,
+                top: `${getLifeMapEventTop(index)}%`,
+                "--event-index": index
+              } as CSSProperties}
+              title={`${event.date} ${event.title}`}
+            >
+              <i />
+              <span>{event.title}</span>
+            </button>
+          );
+        })}
+      </div>
+      <p className="life-map-caption">
+        흐린 별은 비어 있던 해, 금빛이 강할수록 기록이 밀집된 시기입니다.
+      </p>
+    </section>
+  );
+}
+
+function UnknownDock({ items, onOpen }: { items: ArchiveItem[]; onOpen: () => void }) {
+  return (
+    <button type="button" className="unknown-dock" onClick={onOpen}>
+      <span>미확인 파일</span>
+      <strong>{items.length.toLocaleString()}</strong>
+    </button>
+  );
+}
+
+function UnknownFilesPanel({
+  items,
+  onClose,
+  onClassifyItem,
+  onRequestDelete
+}: {
+  items: ArchiveItem[];
+  onClose: () => void;
+  onClassifyItem: (item: ArchiveItem, kind: ArchiveKind, date: string) => void;
+  onRequestDelete: (items: ArchiveItem[]) => void;
+}) {
+  const groups = useMemo(() => getUnknownFileGroups(items), [items]);
+  const [activeGroupKey, setActiveGroupKey] = useState(groups[0]?.key ?? "");
+
+  useEffect(() => {
+    setActiveGroupKey((currentKey) => (groups.some((group) => group.key === currentKey) ? currentKey : groups[0]?.key ?? ""));
+  }, [groups]);
+
+  const activeGroup = groups.find((group) => group.key === activeGroupKey);
+
+  return (
+    <div className="filter-backdrop" onPointerDown={onClose}>
+      <section className="filter-panel unknown-files-panel" aria-label="미확인 파일" onPointerDown={(event) => event.stopPropagation()}>
+        <div className="filter-panel-head">
+          <div>
+            <p className="kicker">UNKNOWN</p>
+            <h2>미확인 파일</h2>
+            <p>날짜를 찾지 못한 파일을 형식별로 모았습니다.</p>
+          </div>
+          <button type="button" onClick={onClose}>
+            닫기
+          </button>
+        </div>
+
+        <div className="unknown-type-grid">
+          {groups.map((group) => (
+            <button
+              type="button"
+              className={activeGroupKey === group.key ? "active" : ""}
+              key={group.key}
+              onClick={() => setActiveGroupKey(group.key)}
+            >
+              <strong>{group.label}</strong>
+              <span>{group.items.length.toLocaleString()}개</span>
+            </button>
+          ))}
+          {groups.length === 0 ? <p>미확인 파일이 없습니다.</p> : null}
+        </div>
+
+        {activeGroup ? (
+          <div className="unknown-file-list">
+            <h3>
+              {activeGroup.label}
+              <span>{activeGroup.items.length.toLocaleString()}개</span>
+            </h3>
+            <div className="scan-log-list">
+              {activeGroup.items.map((item) => (
+                <article key={item.path}>
+                  <b>{item.name}</b>
+                  <span>{formatBytes(item.size)} · {item.source_path}</span>
+                  <div className="tool-actions">
+                    <button type="button" onClick={() => openOriginal(item)}>원본 열기</button>
+                    <button type="button" onClick={() => revealOriginal(item)}>폴더에서 보기</button>
+                    <button type="button" className="danger-button" onClick={() => onRequestDelete([item])}>삭제</button>
+                  </div>
+                  <UnknownFileClassifier item={item} onApply={onClassifyItem} />
+                </article>
+              ))}
+            </div>
+          </div>
+        ) : null}
+      </section>
+    </div>
+  );
+}
+
+function UnknownFileClassifier({
+  item,
+  onApply
+}: {
+  item: ArchiveItem;
+  onApply: (item: ArchiveItem, kind: ArchiveKind, date: string) => void;
+}) {
+  const [kind, setKind] = useState<ArchiveKind>("photo");
+  const [date, setDate] = useState("");
+
+  return (
+    <div className="unknown-classifier">
+      <label>
+        <span>종류</span>
+        <select value={kind} onChange={(event) => setKind(event.target.value as ArchiveKind)}>
+          <option value="photo">사진</option>
+          <option value="video">영상</option>
+          <option value="diary">일기</option>
+          <option value="text">텍스트</option>
+          <option value="music">음악</option>
+          <option value="calendar">일정</option>
+          <option value="other">기타</option>
+        </select>
+      </label>
+      <label>
+        <span>날짜</span>
+        <input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
+      </label>
+      <button type="button" onClick={() => onApply(item, kind, date)}>
+        이 날짜로 분류
+      </button>
+    </div>
+  );
+}
+
+function TodayMemoryDock({ count, onOpen }: { count: number; onOpen: () => void }) {
+  return (
+    <button type="button" className="today-memory-dock" onClick={onOpen}>
+      <span>오늘의 기억</span>
+      <strong>{count.toLocaleString()}</strong>
+    </button>
+  );
+}
+
+function TodayMemoriesPanel({
+  memories,
+  onClose,
+  onOpenItem
+}: {
+  memories: ArchiveItem[];
+  onClose: () => void;
+  onOpenItem: (item: ArchiveItem) => void;
+}) {
+  const memoryGroups = useMemo(() => groupTodayMemoriesByYearsAgo(memories), [memories]);
+
+  return (
+    <div className="filter-backdrop" onPointerDown={onClose}>
+      <section className="filter-panel today-memory-panel" aria-label="오늘의 기억" onPointerDown={(event) => event.stopPropagation()}>
+        <div className="filter-panel-head">
+          <div>
+            <p className="kicker">MEMORY</p>
+            <h2>오늘의 기억</h2>
+            <p>오늘과 같은 날짜에 남아 있는 예전 기록입니다.</p>
+          </div>
+          <button type="button" onClick={onClose}>
+            닫기
+          </button>
+        </div>
+
+        <div className="today-memory-year-buttons">
+          {memoryGroups.map((group) => (
+            <button
+              type="button"
+              key={group.key}
+              onClick={() => onOpenItem(group.items[0])}
+            >
+              <strong>{group.label}</strong>
+              <span>{group.date} · {group.items.length.toLocaleString()}개</span>
+            </button>
+          ))}
+          {memories.length === 0 ? <p>오늘과 같은 날짜의 예전 기록은 아직 없습니다.</p> : null}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function DeleteConfirmModal({
+  items,
+  onCancel,
+  onConfirm
+}: {
+  items: ArchiveItem[];
+  onCancel: () => void;
+  onConfirm: () => Promise<void>;
+}) {
+  const [isDeleting, setIsDeleting] = useState(false);
+  const sourceCount = getUniqueSourcePaths(items).length;
+
+  async function submitDelete() {
+    setIsDeleting(true);
+    try {
+      await onConfirm();
+    } finally {
+      setIsDeleting(false);
+    }
+  }
+
+  return (
+    <div className="filter-backdrop" onPointerDown={onCancel}>
+      <section className="filter-panel delete-panel" aria-label="파일 삭제 확인" onPointerDown={(event) => event.stopPropagation()}>
+        <div className="filter-panel-head">
+          <div>
+            <p className="kicker">DELETE</p>
+            <h2>목록에서 제거</h2>
+            <p>{sourceCount.toLocaleString()}개의 파일 기록을 LifeLine 목록에서만 제거합니다.</p>
+          </div>
+          <button type="button" onClick={onCancel} disabled={isDeleting}>
+            닫기
+          </button>
+        </div>
+
+        <p className="delete-safe-note">안전하게 원본 파일은 절대 삭제하지 않습니다. 다시 필요하면 폴더를 재스캔해서 복구할 수 있습니다.</p>
+
+        <div className="filter-panel-foot">
+          <span>{items.slice(0, 2).map((item) => item.name).join(", ")}{items.length > 2 ? " 외" : ""}</span>
+          <div>
+            <button type="button" className="ghost-button" onClick={onCancel} disabled={isDeleting}>
+              취소
+            </button>
+            <button type="button" onClick={submitDelete} disabled={isDeleting}>
+              {isDeleting ? "처리 중..." : "앱에서만 제거"}
+            </button>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function FilterPanel({
+  filter,
+  itemCount,
+  searchQuery,
+  searchHits,
+  searchItems,
+  isSearchLoading,
+  searchError,
+  onChange,
+  onSearchChange,
+  onOpenItem,
+  onClose,
+  onApply,
+  onReset
+}: {
+  filter: ArchiveFilter;
+  itemCount: number;
+  searchQuery: string;
+  searchHits: ArchiveSearchHit[];
+  searchItems: ArchiveItem[];
+  isSearchLoading: boolean;
+  searchError: string | null;
+  onChange: (filter: ArchiveFilter) => void;
+  onSearchChange: (query: string) => void;
+  onOpenItem: (item: ArchiveItem) => void;
+  onClose: () => void;
+  onApply: () => void;
+  onReset: () => void;
+}) {
+  const itemByPath = useMemo(() => new Map(searchItems.map((item) => [item.path, item])), [searchItems]);
+  const searchGroups = useMemo(
+    () => groupSearchHitsByDate(searchHits, itemByPath),
+    [itemByPath, searchHits]
+  );
+
+  function updateFilter(partial: Partial<ArchiveFilter>) {
+    onChange({ ...filter, ...partial });
+  }
+
+  return (
+    <div className="filter-backdrop" onPointerDown={onClose}>
+      <section className="filter-panel" aria-label="타임라인 필터" onPointerDown={(event) => event.stopPropagation()}>
+        <div className="filter-panel-head">
+          <div>
+            <p className="kicker">FILTER</p>
+            <h2>필터</h2>
+            <p>시간선에 보여줄 기록만 조용히 남겨둡니다.</p>
+          </div>
+          <button type="button" onClick={onClose}>
+            닫기
+          </button>
+        </div>
+
+        <div className="filter-grid">
+          <label className="filter-field filter-search-field">
+            <span>내용 검색</span>
+            <input
+              value={searchQuery}
+              onChange={(event) => onSearchChange(event.target.value)}
+              placeholder="파일명, 일기, PDF, 채팅, 텍스트 안에서 찾기"
+            />
+          </label>
+
+          <label className="filter-field">
+            <span>기록 종류</span>
+            <span className="select-shell">
+              <select
+                value={filter.kind}
+                onChange={(event) => updateFilter({ kind: event.target.value as ArchiveKind | "all" })}
+              >
+                <option value="all">전체</option>
+                <option value="photo">사진</option>
+                <option value="video">영상</option>
+                <option value="diary">일기</option>
+                <option value="chat">채팅</option>
+                <option value="text">텍스트</option>
+                <option value="music">음악</option>
+                <option value="calendar">일정</option>
+                <option value="other">기타</option>
+                <option value="unknown">미확인</option>
+              </select>
+            </span>
+          </label>
+
+          <label className="filter-field">
+            <span>날짜 지정</span>
+            <span className="select-shell">
+              <select
+                value={filter.dateMode}
+                onChange={(event) => updateFilter({ dateMode: event.target.value as DateFilterMode })}
+              >
+                <option value="all">전체 기간</option>
+                <option value="this-year">올해</option>
+                <option value="recent-year">최근 1년</option>
+                <option value="year">연도 선택</option>
+                <option value="month">월 선택</option>
+                <option value="custom">직접 입력</option>
+              </select>
+            </span>
+          </label>
+
+          {filter.dateMode === "year" ? (
+            <label className="filter-field">
+              <span>연도</span>
+              <input
+                inputMode="numeric"
+                maxLength={4}
+                value={filter.year}
+                onChange={(event) => updateFilter({ year: event.target.value.replace(/\D/g, "").slice(0, 4) })}
+                placeholder="예: 2026"
+              />
+            </label>
+          ) : null}
+
+          {filter.dateMode === "month" ? (
+            <label className="filter-field">
+              <span>월</span>
+              <input
+                type="month"
+                value={filter.month}
+                onChange={(event) => updateFilter({ month: event.target.value })}
+              />
+            </label>
+          ) : null}
+
+          {filter.dateMode === "custom" ? (
+            <>
+              <label className="filter-field">
+                <span>시작일</span>
+                <input
+                  type="date"
+                  value={filter.startDate}
+                  onChange={(event) => updateFilter({ startDate: event.target.value })}
+                />
+              </label>
+              <label className="filter-field">
+                <span>종료일</span>
+                <input
+                  type="date"
+                  value={filter.endDate}
+                  onChange={(event) => updateFilter({ endDate: event.target.value })}
+                />
+              </label>
+            </>
+          ) : null}
+        </div>
+
+        <div className="filter-search-results">
+          <div>
+            <strong>검색 결과</strong>
+            <span>
+              {searchQuery.trim().length < 2
+                ? "두 글자 이상 입력하면 저장된 인덱스에서 찾습니다."
+                : isSearchLoading
+                  ? "검색 중..."
+                  : `${searchGroups.length.toLocaleString()}개 날짜 발견`}
+            </span>
+          </div>
+          {searchError ? <p>{searchError}</p> : null}
+          <div className="tool-result-list">
+            {searchGroups.slice(0, 30).map((group) => {
+              return (
+                <button type="button" key={group.date} onClick={() => onOpenItem(group.items[0])}>
+                  <b>{group.date === "unknown" ? "날짜 미확인" : group.date}</b>
+                  <span>기록 {group.items.length.toLocaleString()}개 · 매칭 {group.hits.length.toLocaleString()}개</span>
+                  <small>{group.hits.slice(0, 3).map((hit) => `${hit.matched_in}: ${hit.snippet}`).join(" / ")}</small>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="filter-panel-foot">
+          <span>{itemCount.toLocaleString()}개의 기록이 표시됩니다.</span>
+          <div>
+            <button type="button" className="ghost-button" onClick={onReset}>
+              초기화
+            </button>
+            <button type="button" onClick={onApply}>
+              적용
+            </button>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function SettingsPanel({
+  settings,
+  items,
+  scannedFolders,
+  scanLog,
+  duplicateGroups,
+  recordTags,
+  onClose,
+  onSettingsChange,
+  onExportBackup,
+  onImportBackup,
+  onImportCalendarIcs,
+  onImportSupportedFiles,
+  onShowDatabasePath,
+  onOpenItem,
+  onClearScanLog,
+  onReplayIntro,
+  onResetApp
+}: {
+  settings: AppSettings;
+  items: ArchiveItem[];
+  scannedFolders: string[];
+  scanLog: ScanLogEntry[];
+  duplicateGroups: DuplicateGroup[];
+  recordTags: RecordTagMap;
+  onClose: () => void;
+  onSettingsChange: (settings: Partial<AppSettings>) => void;
+  onExportBackup: () => void;
+  onImportBackup: () => void;
+  onImportCalendarIcs: () => void;
+  onImportSupportedFiles: (format: SupportedFileFormat, mode?: "file" | "directory") => void;
+  onShowDatabasePath: () => void;
+  onOpenItem: (item: ArchiveItem) => void;
+  onClearScanLog: () => void;
+  onReplayIntro: () => void;
+  onResetApp: () => void;
+}) {
+  const allTags = getAllTags(recordTags);
+  const [diaryPatternText, setDiaryPatternText] = useState(settings.diaryPatterns.join("\n"));
+  const [activeGuideId, setActiveGuideId] = useState<string | null>(null);
+  const activeGuide = activeGuideId ? IMPORT_GUIDES[activeGuideId] : null;
+
+  useEffect(() => {
+    setDiaryPatternText(settings.diaryPatterns.join("\n"));
+  }, [settings.diaryPatterns]);
+
+  function applyDiaryPatterns() {
+    const patterns = parseDiaryPatternText(diaryPatternText);
+    onSettingsChange({ diaryPatterns: patterns.length > 0 ? patterns : DEFAULT_DIARY_PATTERNS });
+  }
+
+  return (
+    <div className="filter-backdrop" onPointerDown={onClose}>
+      <section className="filter-panel settings-panel" aria-label="LifeLine 설정" onPointerDown={(event) => event.stopPropagation()}>
+        <div className="filter-panel-head">
+          <div>
+            <p className="kicker">SETTINGS</p>
+            <h2>설정</h2>
+            <p>백업, 검색, 스캔 로그와 앱 설정을 관리합니다.</p>
+          </div>
+          <button type="button" onClick={onClose}>
+            닫기
+          </button>
+        </div>
+
+        <div className="settings-grid">
+          <section className="tool-card">
+            <strong>백업 / 복원</strong>
+            <p>DB에 저장된 기록과 설정을 JSON 백업으로 내보내거나 되돌립니다.</p>
+            <div className="tool-actions">
+              <button type="button" onClick={onExportBackup}>백업 저장</button>
+              <button type="button" onClick={onImportBackup}>백업 복원</button>
+            </div>
+          </section>
+
+          <section className="tool-card reset-card">
+            <strong>완전 초기화</strong>
+            <p>프로필, 적용 폴더, 스캔 기록, 설정, 태그, 중요 날짜를 모두 처음 상태로 되돌립니다. 원본 파일은 삭제하지 않습니다.</p>
+            <div className="tool-actions">
+              <button type="button" className="danger-button" onClick={onResetApp}>
+                LifeLine 초기화
+              </button>
+            </div>
+          </section>
+
+          <section className="tool-card">
+            <strong>설정</strong>
+            <label className="tool-check">
+              <input
+                type="checkbox"
+                checked={settings.soundEnabled}
+                onChange={(event) => onSettingsChange({ soundEnabled: event.target.checked })}
+              />
+              효과음 켜기
+            </label>
+            <label>
+              볼륨
+              <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.05"
+                value={settings.soundVolume}
+                onChange={(event) => onSettingsChange({ soundVolume: Number(event.target.value) })}
+              />
+            </label>
+            <label className="tool-check">
+              <input
+                type="checkbox"
+                checked={settings.showIntroOnLaunch}
+                onChange={(event) => onSettingsChange({ showIntroOnLaunch: event.target.checked })}
+              />
+              시작할 때 인트로 보기
+            </label>
+            <div className="tool-actions">
+              <button type="button" onClick={onReplayIntro}>인트로 다시 보기</button>
+              <button type="button" onClick={onShowDatabasePath}>DB 위치 보기</button>
+            </div>
+          </section>
+
+          <section className="tool-card">
+            <strong>일기 파일명 패턴</strong>
+            <p>TXT/PDF/JSON은 아래 패턴과 맞을 때만 일기로 분류합니다. 애매한 파일은 미확인으로 보냅니다.</p>
+            <label>
+              패턴 목록
+              <textarea
+                value={diaryPatternText}
+                onChange={(event) => setDiaryPatternText(event.target.value)}
+                onBlur={applyDiaryPatterns}
+                rows={6}
+                placeholder={"diary\njournal\nhaema\n일기\nyyyy-mm\nyy-mm-dd"}
+              />
+            </label>
+            <div className="tool-actions">
+              <button type="button" onClick={applyDiaryPatterns}>패턴 저장</button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDiaryPatternText(DEFAULT_DIARY_PATTERNS.join("\n"));
+                  onSettingsChange({ diaryPatterns: DEFAULT_DIARY_PATTERNS });
+                }}
+              >
+                기본값
+              </button>
+            </div>
+          </section>
+
+          <section className="tool-card">
+            <strong>중복 의심</strong>
+            <p>파일명과 용량이 같은 기록을 묶었습니다.</p>
+            <div className="tool-result-list compact">
+              {duplicateGroups.slice(0, 8).map((group) => (
+                <button type="button" key={group.key} onClick={() => onOpenItem(group.items[0])}>
+                  <b>{group.name}</b>
+                  <span>{group.items.length}개 · {formatBytes(group.size)}</span>
+                </button>
+              ))}
+              {duplicateGroups.length === 0 ? <p>중복 의심 기록이 없습니다.</p> : null}
+            </div>
+          </section>
+
+          <section className="tool-card">
+            <strong>태그</strong>
+            <p>날짜 상세의 문서 카드에서 태그를 추가할 수 있습니다.</p>
+            <div className="tool-chip-list">
+              {allTags.map((tag) => (
+                <button type="button" key={tag}>
+                  #{tag}
+                </button>
+              ))}
+              {allTags.length === 0 ? <p>아직 태그가 없습니다.</p> : null}
+            </div>
+          </section>
+
+          <section className="tool-card tool-card-wide">
+            <strong>스캔 로그</strong>
+            <p>최근 스캔에서 인식/미확인/실패한 파일입니다. 현재 {items.length.toLocaleString()}개 기록, {scannedFolders.length.toLocaleString()}개 폴더가 적용 중입니다.</p>
+            <div className="tool-actions">
+              <button type="button" onClick={onClearScanLog}>로그 비우기</button>
+            </div>
+            <div className="scan-log-list">
+              {scanLog.slice(0, 40).map((entry, index) => (
+                <article key={`${entry.path}-${index}`} data-status={entry.status}>
+                  <b>{entry.file_name}</b>
+                  <span>{entry.status} · {entry.record_count}개 · {entry.date}</span>
+                  <small>{entry.reason}</small>
+                </article>
+              ))}
+              {scanLog.length === 0 ? <p>아직 스캔 로그가 없습니다.</p> : null}
+            </div>
+          </section>
+
+          <section className="tool-card tool-card-wide">
+            <strong>지원 형식 / 파일 직접 추가</strong>
+            <p>폴더 전체를 다시 스캔하지 않고, 필요한 파일만 골라서 현재 시간선에 바로 추가할 수 있습니다.</p>
+            <div className="supported-format-list">
+              <article>
+                <div>
+                  <b>네이버 캘린더</b>
+                  <small>.ics 일정 백업 파일을 날짜별 일정 기록으로 추가합니다.</small>
+                  <span>ICS</span>
+                </div>
+                <div className="supported-format-actions">
+                  <button type="button" onClick={onImportCalendarIcs}>파일 추가</button>
+                  <button type="button" onClick={() => setActiveGuideId("calendar")}>가져오는 법</button>
+                </div>
+              </article>
+              {SUPPORTED_FILE_FORMATS.map((format) => (
+                <article key={format.id}>
+                  <div>
+                    <b>{format.title}</b>
+                    <small>{format.description}</small>
+                    <span>{format.extensions.map((extension) => extension.toUpperCase()).join(" · ")}</span>
+                  </div>
+                  <div className="supported-format-actions">
+                    <button type="button" onClick={() => onImportSupportedFiles(format)}>파일 추가</button>
+                    {format.allowDirectory ? (
+                      <button type="button" onClick={() => onImportSupportedFiles(format, "directory")}>폴더 추가</button>
+                    ) : null}
+                    {IMPORT_GUIDES[format.id] ? (
+                      <button type="button" onClick={() => setActiveGuideId(format.id)}>가져오는 법</button>
+                    ) : null}
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
+
+        </div>
+        {activeGuide ? (
+          <ImportGuideModal guide={activeGuide} onClose={() => setActiveGuideId(null)} />
+        ) : null}
+      </section>
+    </div>
+  );
+}
+
+function ImportGuideModal({ guide, onClose }: { guide: ImportGuide; onClose: () => void }) {
+  return createPortal(
+    <div className="import-guide-backdrop" onPointerDown={onClose}>
+      <aside className="import-guide-modal" onPointerDown={(event) => event.stopPropagation()}>
+        <div className="import-guide-head">
+          <div>
+            <p className="kicker">가져오는 법</p>
+            <h3>{guide.title}</h3>
+            <p>{guide.summary}</p>
+          </div>
+          <button type="button" onClick={onClose}>닫기</button>
+        </div>
+        <ol>
+          {guide.steps.map((step) => (
+            <li key={step}>{step}</li>
+          ))}
+        </ol>
+        <div className="import-guide-meta">
+          <span>{guide.format}</span>
+          {guide.note ? <small>{guide.note}</small> : null}
+        </div>
+      </aside>
+    </div>,
+    document.body
+  );
+}
+
+function EventPanel({
+  scope,
+  onAdd,
+  onClose
+}: {
+  scope: LifeEventScope;
+  onAdd: (event: Omit<LifeEvent, "id" | "createdAt">) => void;
+  onClose: () => void;
+}) {
+  const [date, setDate] = useState(toDateInputValue(new Date()));
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [error, setError] = useState("");
+
+  function submitEvent(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmedTitle = title.trim();
+
+    if (!isFullDate(date)) {
+      setError("날짜를 선택해 주세요.");
+      return;
+    }
+
+    if (!trimmedTitle) {
+      setError("중요한 날의 이름을 적어 주세요.");
+      return;
+    }
+
+    onAdd({
+      date,
+      title: trimmedTitle,
+      description: description.trim(),
+      importance: scope === "major" ? 2 : 1,
+      scope
+    });
+  }
+
+  const scopeTitle = scope === "major" ? "큰 북마크" : "작은 북마크";
+  const scopeDescription =
+    scope === "major"
+      ? "연도 화면에서 추가하는 큰 북마크는 연도, 월, 일 시간선에 모두 표시됩니다."
+      : "월/일 화면에서 추가하는 작은 북마크는 월, 일 시간선에만 표시됩니다.";
+
+  return (
+    <div className="filter-backdrop" onPointerDown={onClose}>
+      <section className="filter-panel event-panel" aria-label="중요한 날 추가" onPointerDown={(event) => event.stopPropagation()}>
+        <div className="filter-panel-head">
+          <div>
+            <p className="kicker">BOOKMARK</p>
+            <h2>중요한 날 추가</h2>
+            <p>파일 기록이 없어도, 기억하고 싶은 날을 시간선에 남깁니다.</p>
+            <small className="event-scope-note">{scopeTitle} · {scopeDescription}</small>
+          </div>
+          <button type="button" onClick={onClose}>
+            닫기
+          </button>
+        </div>
+
+        <form className="event-panel-form" onSubmit={submitEvent}>
+          <label className="filter-field">
+            <span>날짜</span>
+            <input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
+          </label>
+          <label className="filter-field">
+            <span>이름</span>
+            <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="예: 성인된 날" />
+          </label>
+          <label className="filter-field event-note-field">
+            <span>메모</span>
+            <input value={description} onChange={(event) => setDescription(event.target.value)} placeholder="짧게 남기기" />
+          </label>
+          {error ? <strong className="event-panel-error">{error}</strong> : null}
+          <div className="filter-panel-foot">
+            <span>{scopeDescription}</span>
+            <div>
+              <button type="button" className="ghost-button" onClick={onClose}>
+                취소
+              </button>
+              <button type="submit">추가</button>
+            </div>
+          </div>
+        </form>
+      </section>
+    </div>
+  );
+}
+
+function DayDetail({
+  point,
+  events,
+  recordTags,
+  onBack,
+  onAddEvent,
+  onUpdateEvent,
+  onRemoveEvent,
+  onAddTag,
+  onRemoveTag,
+  onRequestDelete
+}: {
+  point: TimelinePoint;
+  events: LifeEvent[];
+  recordTags: RecordTagMap;
+  onBack: () => void;
+  onAddEvent: (event: Omit<LifeEvent, "id" | "createdAt">) => void;
+  onUpdateEvent: (id: string, updates: Pick<LifeEvent, "title" | "description">) => void;
+  onRemoveEvent: (id: string) => void;
+  onAddTag: (item: ArchiveItem, tag: string) => void;
+  onRemoveTag: (item: ArchiveItem, tag: string) => void;
+  onRequestDelete: (items: ArchiveItem[]) => void;
+}) {
+  const summary = getKindSummary(point.items);
+  const [activeKind, setActiveKind] = useState<ArchiveKind | "all">("all");
+  const [isEventFormOpen, setIsEventFormOpen] = useState(false);
+  const [eventTitle, setEventTitle] = useState("");
+  const [eventDescription, setEventDescription] = useState("");
+  const [selectedSourcePaths, setSelectedSourcePaths] = useState<string[]>([]);
+  const [chatView, setChatView] = useState<{
+    item: ArchiveItem;
+    messages: ChatMessage[];
+    isLoading: boolean;
+    error: string | null;
+  } | null>(null);
+  const [diaryView, setDiaryView] = useState<{
+    item: ArchiveItem;
+    content: string | null;
+    page: number | null;
+    isLoading: boolean;
+    error: string | null;
+  } | null>(null);
+  const [inlineDiaryEntries, setInlineDiaryEntries] = useState<InlineDiaryEntry[]>([]);
+
+  const filteredItems = useMemo(() => {
+    if (activeKind === "all") return point.items;
+    return point.items.filter((item) => item.kind === activeKind);
+  }, [activeKind, point.items]);
+
+  const diaryItems = useMemo(
+    () => point.items.filter((item) => item.kind === "diary"),
+    [point.items]
+  );
+
+  const galleryDocumentItems = useMemo(
+    () => filteredItems.filter((item) => item.kind !== "photo" && item.kind !== "video" && item.kind !== "diary"),
+    [filteredItems]
+  );
+
+  const galleryMediaItems = useMemo(
+    () => filteredItems.filter((item) => item.kind === "photo" || item.kind === "video"),
+    [filteredItems]
+  );
+
+  const tabs = useMemo(() => {
+    return [
+      { id: "all" as const, label: "전체", count: point.items.length },
+      ...summary.map(({ kind, count }) => ({
+        id: kind,
+        label: KIND_LABEL[kind],
+        count
+      }))
+    ];
+  }, [point.items.length, summary]);
+  const selectedItems = useMemo(
+    () => getUniqueSourceItems(point.items.filter((item) => selectedSourcePaths.includes(item.source_path))),
+    [point.items, selectedSourcePaths]
+  );
+
+  useEffect(() => {
+    const availableSourcePaths = new Set(point.items.map((item) => item.source_path));
+    setSelectedSourcePaths((currentPaths) => currentPaths.filter((path) => availableSourcePaths.has(path)));
+  }, [point.items]);
+
+  function toggleSelectedItem(item: ArchiveItem) {
+    setSelectedSourcePaths((currentPaths) =>
+      currentPaths.includes(item.source_path)
+        ? currentPaths.filter((path) => path !== item.source_path)
+        : [...currentPaths, item.source_path]
+    );
+  }
+
+  useEffect(() => {
+    let isAlive = true;
+
+    if (diaryItems.length === 0) {
+      setInlineDiaryEntries([]);
+      return;
+    }
+
+    setInlineDiaryEntries(
+      diaryItems.map((item) => ({
+        item,
+        content: null,
+        page: null,
+        isLoading: true,
+        error: null
+      }))
+    );
+
+    diaryItems.forEach((item) => {
+      invoke<DiaryDayContent>("get_diary_day_content", {
+        path: item.source_path,
+        date: item.date,
+        pageHint: item.page ?? getDayNumber(item.date)
+      })
+        .then((diaryContent) => {
+          if (!isAlive) return;
+          setInlineDiaryEntries((entries) =>
+            entries.map((entry) =>
+              entry.item.path === item.path
+                ? {
+                    ...entry,
+                    content: diaryContent.content?.trim() || null,
+                    page: diaryContent.page,
+                    isLoading: false,
+                    error: null
+                  }
+                : entry
+            )
+          );
+        })
+        .catch((error) => {
+          if (!isAlive) return;
+          setInlineDiaryEntries((entries) =>
+            entries.map((entry) =>
+              entry.item.path === item.path
+                ? {
+                    ...entry,
+                    content: null,
+                    page: null,
+                    isLoading: false,
+                    error: error instanceof Error ? error.message : String(error)
+                  }
+                : entry
+            )
+          );
+        });
+    });
+
+    return () => {
+      isAlive = false;
+    };
+  }, [diaryItems]);
+
+  async function viewChat(item: ArchiveItem) {
+    setChatView({ item, messages: [], isLoading: true, error: null });
+
+    try {
+      const messages = await invoke<ChatMessage[]>("get_chat_day_messages", {
+        path: item.source_path,
+        date: item.date
+      });
+
+      setChatView({ item, messages, isLoading: false, error: null });
+    } catch (error) {
+      setChatView({
+        item,
+        messages: [],
+        isLoading: false,
+        error: error instanceof Error ? error.message : String(error)
+      });
+    }
+  }
+
+  async function viewDiary(item: ArchiveItem) {
+    setDiaryView({ item, content: null, page: null, isLoading: true, error: null });
+
+    try {
+      const diaryContent = await invoke<DiaryDayContent>("get_diary_day_content", {
+        path: item.source_path,
+        date: item.date,
+        pageHint: item.page ?? getDayNumber(item.date)
+      });
+
+      setDiaryView({
+        item,
+        content: diaryContent.content,
+        page: diaryContent.page,
+        isLoading: false,
+        error: null
+      });
+    } catch (error) {
+      setDiaryView({
+        item,
+        content: null,
+        page: null,
+        isLoading: false,
+        error: error instanceof Error ? error.message : String(error)
+      });
+    }
+  }
+
+  function submitLifeEvent(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const title = eventTitle.trim();
+
+    if (!title || point.isUnknown || !isFullDate(point.id)) return;
+
+    onAddEvent({
+      date: point.id,
+      title,
+      description: eventDescription.trim(),
+      importance: 1,
+      scope: "minor"
+    });
+    setEventTitle("");
+    setEventDescription("");
+    setIsEventFormOpen(false);
+  }
+
+  return (
+    <section className="day-detail">
+      <button type="button" className="day-detail-back" onClick={onBack}>
+        뒤로
+      </button>
+
+      <div className="day-detail-header">
+        <div>
+          <p className="kicker">하루의 흔적</p>
+          <h2>{getPointHeading(point)}</h2>
+          <p>{getPointDescription(point)}</p>
+        </div>
+        <div className="kind-summary detail-summary-chips">
+          {summary.map(({ kind, count }) => (
+            <span key={kind}>
+              {KIND_LABEL[kind]} {count}
+            </span>
+          ))}
+        </div>
+      </div>
+
+      {!point.isUnknown && isFullDate(point.id) ? (
+        <section className="life-event-panel">
+          <div>
+            <strong>중요한 순간</strong>
+            <p>이 날을 북마크하면 월/일 시간선에 조용한 가지처럼 표시됩니다.</p>
+          </div>
+          <button type="button" onClick={() => setIsEventFormOpen((isOpen) => !isOpen)}>
+            {isEventFormOpen ? "접기" : "중요한 날로 표시"}
+          </button>
+          {isEventFormOpen ? (
+            <form className="life-event-form" onSubmit={submitLifeEvent}>
+              <input
+                value={eventTitle}
+                onChange={(inputEvent) => setEventTitle(inputEvent.target.value)}
+                placeholder="예: 성인된 날, 첫 프로젝트 완성"
+              />
+              <input
+                value={eventDescription}
+                onChange={(inputEvent) => setEventDescription(inputEvent.target.value)}
+                placeholder="짧은 메모"
+              />
+              <button type="submit">추가</button>
+            </form>
+          ) : null}
+          {events.length > 0 ? (
+            <div className="life-event-list">
+              {events.map((event) => (
+                <LifeEventListItem
+                  event={event}
+                  key={event.id}
+                  onUpdate={onUpdateEvent}
+                  onRemove={onRemoveEvent}
+                />
+              ))}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
+      {(activeKind === "all" || activeKind === "diary") && inlineDiaryEntries.length > 0 ? (
+        <DayDiarySection
+          entries={inlineDiaryEntries}
+          selectedSourcePaths={selectedSourcePaths}
+          onToggleSelect={toggleSelectedItem}
+          onRequestDelete={(item) => onRequestDelete([item])}
+        />
+      ) : null}
+
+      <div className="day-toolbar">
+        <div className="day-kind-tabs" role="tablist" aria-label="기록 종류">
+          {tabs.map((tab) => (
+            <button
+              type="button"
+              className={activeKind === tab.id ? "active" : ""}
+              key={tab.id}
+              onClick={() => setActiveKind(tab.id)}
+            >
+              {tab.label}
+              <span>{tab.count}</span>
+            </button>
+          ))}
+        </div>
+        <div className="file-control-bar">
+          <span>{selectedItems.length > 0 ? `${selectedItems.length.toLocaleString()}개 선택됨` : "파일을 선택해서 일괄 제어할 수 있습니다."}</span>
+          <button type="button" onClick={() => setSelectedSourcePaths([])} disabled={selectedItems.length === 0}>
+            선택 해제
+          </button>
+          <button type="button" className="danger-button" onClick={() => onRequestDelete(selectedItems)} disabled={selectedItems.length === 0}>
+            선택 삭제
+          </button>
+        </div>
+      </div>
+
+      <div className="day-gallery-view">
+        {filteredItems.length === 0 ? (
+          <div className="empty-day-note">
+            {point.isBirth
+              ? "아직 이 날에 연결된 파일은 없지만, LifeLine의 시작점으로 남겨두었습니다."
+              : "이 탭에는 아직 보여줄 기록이 없습니다."}
+          </div>
+        ) : null}
+
+        {galleryDocumentItems.length > 0 ? (
+          <div className="gallery-document-strip">
+            {galleryDocumentItems.map((item) => (
+              <DayRecordCard
+                item={item}
+                key={item.path}
+                compact
+                tags={recordTags[getRecordKey(item)] ?? []}
+                isSelected={selectedSourcePaths.includes(item.source_path)}
+                onAddTag={onAddTag}
+                onRemoveTag={onRemoveTag}
+                onToggleSelect={toggleSelectedItem}
+                onRequestDelete={(targetItem) => onRequestDelete([targetItem])}
+                onViewChat={viewChat}
+                onViewDiary={viewDiary}
+              />
+            ))}
+          </div>
+        ) : null}
+
+        {galleryMediaItems.length > 0 ? (
+          <div className="gallery-photo-grid">
+            {galleryMediaItems.map((item) => (
+              <div className={`gallery-photo-tile-wrap ${selectedSourcePaths.includes(item.source_path) ? "selected" : ""}`} key={item.path}>
+                <label className="file-select-check" onClick={(event) => event.stopPropagation()}>
+                  <input
+                    type="checkbox"
+                    checked={selectedSourcePaths.includes(item.source_path)}
+                    onChange={() => toggleSelectedItem(item)}
+                  />
+                </label>
+                <button type="button" className="gallery-photo-tile" onClick={() => openOriginal(item)}>
+                {item.kind === "photo" ? (
+                  <PhotoDataPreview item={item} className="gallery-photo-preview" showPlaceholderLabel={false} />
+                ) : (
+                  <VideoGalleryTile item={item} />
+                )}
+                </button>
+                <div className="gallery-file-actions">
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      revealOriginal(item);
+                    }}
+                  >
+                    폴더
+                  </button>
+                  <button type="button" className="danger-button" onClick={() => onRequestDelete([item])}>삭제</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </div>
+
+      {chatView ? (
+        <ChatDayPanel chatView={chatView} onClose={() => setChatView(null)} />
+      ) : null}
+      {diaryView ? (
+        <DiaryDayPanel diaryView={diaryView} onClose={() => setDiaryView(null)} />
+      ) : null}
+    </section>
+  );
+}
+
+function LifeEventListItem({
+  event,
+  onUpdate,
+  onRemove
+}: {
+  event: LifeEvent;
+  onUpdate: (id: string, updates: Pick<LifeEvent, "title" | "description">) => void;
+  onRemove: (id: string) => void;
+}) {
+  const [isEditing, setIsEditing] = useState(false);
+  const [title, setTitle] = useState(event.title);
+  const [description, setDescription] = useState(event.description);
+
+  useEffect(() => {
+    setTitle(event.title);
+    setDescription(event.description);
+  }, [event.title, event.description]);
+
+  function submitEdit(formEvent: FormEvent<HTMLFormElement>) {
+    formEvent.preventDefault();
+    onUpdate(event.id, { title, description });
+    setIsEditing(false);
+  }
+
+  if (isEditing) {
+    return (
+      <form className="life-event-edit-form" onSubmit={submitEdit}>
+        <input value={title} onChange={(inputEvent) => setTitle(inputEvent.target.value)} placeholder="중요한 날 이름" />
+        <input value={description} onChange={(inputEvent) => setDescription(inputEvent.target.value)} placeholder="메모" />
+        <button type="submit">저장</button>
+        <button type="button" onClick={() => setIsEditing(false)}>
+          취소
+        </button>
+      </form>
+    );
+  }
+
+  return (
+    <span>
+      <b>{event.title}</b>
+      {event.description ? <small>{event.description}</small> : null}
+      <button type="button" onClick={() => setIsEditing(true)}>
+        수정
+      </button>
+      <button type="button" onClick={() => onRemove(event.id)}>
+        삭제
+      </button>
+    </span>
+  );
+}
+
+function DayDiarySection({
+  entries,
+  selectedSourcePaths,
+  onToggleSelect,
+  onRequestDelete
+}: {
+  entries: InlineDiaryEntry[];
+  selectedSourcePaths: string[];
+  onToggleSelect: (item: ArchiveItem) => void;
+  onRequestDelete: (item: ArchiveItem) => void;
+}) {
+  const hasMultiple = entries.length > 1;
+
+  return (
+    <section className="day-diary-section" aria-label="그날의 일기">
+      <div className="day-diary-head">
+        <div>
+          <p className="kicker">DIARY</p>
+          <h3>그날의 일기</h3>
+        </div>
+        <span>{entries.length.toLocaleString()}개</span>
+      </div>
+
+      <div className="day-diary-stack">
+        {entries.map((entry) => {
+          const hasText = Boolean(entry.content?.trim());
+          const pageHint = entry.page ?? entry.item.page ?? getDayNumber(entry.item.date);
+
+          return (
+            <article className={`day-diary-entry ${selectedSourcePaths.includes(entry.item.source_path) ? "selected-record-card" : ""}`} key={entry.item.path}>
+              <label className="file-select-check record-select-check">
+                <input
+                  type="checkbox"
+                  checked={selectedSourcePaths.includes(entry.item.source_path)}
+                  onChange={() => onToggleSelect(entry.item)}
+                />
+              </label>
+              {hasMultiple ? <strong>{getRecordTitle(entry.item)}</strong> : null}
+              <small>
+                {getRecordSubtitle(entry.item)}
+                {pageHint ? ` · PDF ${pageHint}쪽 후보` : ""}
+              </small>
+
+              {entry.isLoading ? <p className="diary-loading-note">일기를 읽는 중입니다.</p> : null}
+
+              {!entry.isLoading && hasText ? (
+                <pre>{entry.content}</pre>
+              ) : null}
+
+              {!entry.isLoading && !hasText ? (
+                <div className="diary-fallback-note">
+                  <p>
+                    이 일기는 아직 앱 안에서 텍스트 전문을 읽지 못했습니다. PDF가 이미지형이거나 날짜 구분이 깨져 있을 가능성이 큽니다.
+                  </p>
+                  {entry.error ? <small>{entry.error}</small> : null}
+                </div>
+              ) : null}
+
+              <div className="record-actions">
+                <button type="button" onClick={() => openOriginal(entry.item)}>
+                  원본 열기
+                </button>
+                <button type="button" onClick={() => revealOriginal(entry.item)}>
+                  폴더에서 보기
+                </button>
+                <button type="button" className="danger-button" onClick={() => onRequestDelete(entry.item)}>
+                  삭제
+                </button>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function DayRecordCard({
+  item,
+  compact = false,
+  tags = [],
+  isSelected = false,
+  onAddTag,
+  onRemoveTag,
+  onToggleSelect,
+  onRequestDelete,
+  onViewChat,
+  onViewDiary
+}: {
+  item: ArchiveItem;
+  compact?: boolean;
+  tags?: string[];
+  isSelected?: boolean;
+  onAddTag?: (item: ArchiveItem, tag: string) => void;
+  onRemoveTag?: (item: ArchiveItem, tag: string) => void;
+  onToggleSelect?: (item: ArchiveItem) => void;
+  onRequestDelete?: (item: ArchiveItem) => void;
+  onViewChat: (item: ArchiveItem) => void;
+  onViewDiary: (item: ArchiveItem) => void;
+}) {
+  const [tagInput, setTagInput] = useState("");
+
+  function submitTag(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    onAddTag?.(item, tagInput);
+    setTagInput("");
+  }
+
+  return (
+    <article
+      className={`record-card day-record-card ${hasVisualPreview(item) ? "" : "text-record-card"} ${
+        compact ? "compact-record-card" : ""
+      } ${isSelected ? "selected-record-card" : ""}`}
+    >
+      {onToggleSelect ? (
+        <label className="file-select-check record-select-check">
+          <input type="checkbox" checked={isSelected} onChange={() => onToggleSelect(item)} />
+        </label>
+      ) : null}
+      {!compact && hasVisualPreview(item) ? <MediaPreview item={item} /> : null}
+      <div className="record-body">
+        <span>{KIND_LABEL[item.kind]}</span>
+        <strong>{getRecordTitle(item)}</strong>
+        <p>
+          {getRecordSubtitle(item)} - {formatBytes(item.size)}
+          {item.page ? ` - PDF ${item.page}쪽` : ""}
+        </p>
+        {item.kind === "music" ? <AudioRecordPlayer item={item} /> : null}
+        {item.excerpt ? <em>{localizeExcerpt(item.excerpt)}</em> : null}
+        {onAddTag ? (
+          <div className="record-tag-row">
+            {tags.map((tag) => (
+              <button type="button" key={tag} onClick={() => onRemoveTag?.(item, tag)}>
+                #{tag}
+              </button>
+            ))}
+            <form onSubmit={submitTag}>
+              <input value={tagInput} onChange={(event) => setTagInput(event.target.value)} placeholder="태그" />
+            </form>
+          </div>
+        ) : null}
+        <div className="record-actions">
+          {item.kind === "diary" ? (
+            <button type="button" className="primary-action" onClick={() => onViewDiary(item)}>
+              일기 보기
+            </button>
+          ) : null}
+          {item.kind === "chat" ? (
+            <button type="button" className="primary-action" onClick={() => onViewChat(item)}>
+              채팅 내용 보기
+            </button>
+          ) : null}
+          <button type="button" onClick={() => openOriginal(item)}>
+            원본 열기
+          </button>
+          <button type="button" onClick={() => revealOriginal(item)}>
+            폴더에서 보기
+          </button>
+          {onRequestDelete ? (
+            <button type="button" className="danger-button" onClick={() => onRequestDelete(item)}>
+              삭제
+            </button>
+          ) : null}
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function AudioRecordPlayer({ item }: { item: ArchiveItem }) {
+  const [audioUrl, setAudioUrl] = useState<string | null>(() => previewUrlCache.get(item.source_path) ?? null);
+  const [error, setError] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
+
+  useEffect(() => {
+    let isAlive = true;
+    const cachedUrl = previewUrlCache.get(item.source_path);
+
+    if (cachedUrl) {
+      setAudioUrl(cachedUrl);
+      return;
+    }
+
+    setIsLoading(true);
+    setError(null);
+    invoke<string>("get_file_data_url", { path: item.source_path })
+      .then((url) => {
+        if (!isAlive) return;
+        rememberPreviewUrl(item.source_path, url);
+        setAudioUrl(url);
+      })
+      .catch((loadError) => {
+        if (!isAlive) return;
+        setError(loadError instanceof Error ? loadError.message : String(loadError));
+      })
+      .finally(() => {
+        if (isAlive) setIsLoading(false);
+      });
+
+    return () => {
+      isAlive = false;
+    };
+  }, [item.source_path]);
+
+  return (
+    <div className="audio-record-player">
+      {audioUrl ? <audio controls src={audioUrl} preload="metadata" /> : null}
+      {isLoading ? <span>음악을 불러오는 중입니다.</span> : null}
+      {error ? <span>앱 안에서 재생하지 못했습니다. 원본 열기로 확인해 주세요.</span> : null}
+    </div>
+  );
+}
+
+function DiaryRecordCard({
+  item,
+  compact = false
+}: {
+  item: ArchiveItem;
+  compact?: boolean;
+}) {
+  const [isExpanded, setIsExpanded] = useState(false);
+  const [content, setContent] = useState<string | null>(null);
+  const [pdfUrl, setPdfUrl] = useState<string | null>(null);
+  const [pdfError, setPdfError] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function loadInlineFilePreview(pageHint?: number | null) {
+    const cachedUrl = previewUrlCache.get(item.source_path);
+    if (cachedUrl) {
+      setPdfUrl(buildFilePreviewUrl(cachedUrl, item, pageHint));
+      return;
+    }
+
+    try {
+      const url = await invoke<string>("get_file_data_url", { path: item.source_path });
+      rememberPreviewUrl(item.source_path, url);
+      setPdfUrl(buildFilePreviewUrl(url, item, pageHint));
+    } catch (previewError) {
+      setPdfError(previewError instanceof Error ? previewError.message : String(previewError));
+    }
+  }
+
+  async function toggleExpanded() {
+    if (isExpanded) {
+      setIsExpanded(false);
+      return;
+    }
+
+    setIsExpanded(true);
+
+    if (content || pdfUrl || isLoading) return;
+
+    setIsLoading(true);
+    setError(null);
+    setPdfError(null);
+
+    try {
+      const diaryContent = await invoke<DiaryDayContent>("get_diary_day_content", {
+        path: item.source_path,
+        date: item.date,
+        pageHint: item.page ?? getDayNumber(item.date)
+      });
+
+      const text = diaryContent.content?.trim() || null;
+      setContent(text);
+
+      if (!text) {
+        await loadInlineFilePreview(diaryContent.page ?? item.page ?? getDayNumber(item.date));
+      }
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : String(loadError));
+      await loadInlineFilePreview(item.page ?? getDayNumber(item.date));
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  return (
+    <article className={`record-card day-record-card text-record-card diary-record-card ${compact ? "compact-record-card" : ""}`}>
+      <div className="record-body">
+        <span>{KIND_LABEL[item.kind]}</span>
+        <strong>{getRecordTitle(item)}</strong>
+        <p>
+          {getRecordSubtitle(item)} - {formatBytes(item.size)}
+          {item.page ? ` - PDF ${item.page}쪽` : ""}
+        </p>
+        {!isExpanded && item.excerpt ? <em>{localizeExcerpt(item.excerpt)}</em> : null}
+        {isExpanded ? (
+          <div className="inline-diary-content">
+            {isLoading ? <p>일기 전문을 불러오는 중입니다.</p> : null}
+            {!isLoading && content ? <pre>{content}</pre> : null}
+            {!isLoading && !content && pdfUrl ? (
+              <div className="inline-pdf-preview">
+                <p>텍스트 추출은 어려웠지만, 원본 PDF를 앱 안에서 바로 띄웠습니다.</p>
+                <iframe src={pdfUrl} title={`${item.date} 일기 PDF`} />
+              </div>
+            ) : null}
+            {!isLoading && !content && !pdfUrl ? (
+              <p>
+                이 일기는 텍스트를 직접 분리하지 못했습니다.
+                {pdfError ? " 앱 안 미리보기도 실패해서 원본 열기로 확인해 주세요." : " 원본을 앱 안에서 준비하는 중이거나, 원본 열기로 확인해 주세요."}
+              </p>
+            ) : null}
+            {error ? <small>{error}</small> : null}
+            {pdfError ? <small>{pdfError}</small> : null}
+          </div>
+        ) : null}
+        <div className="record-actions">
+          <button type="button" className="primary-action" onClick={toggleExpanded}>
+            {isExpanded ? "접기" : "전문 펼치기"}
+          </button>
+          <button type="button" onClick={() => openOriginal(item)}>
+            원본 열기
+          </button>
+          <button type="button" onClick={() => revealOriginal(item)}>
+            폴더에서 보기
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function VideoGalleryTile({ item }: { item: ArchiveItem }) {
+  return (
+    <div className="gallery-video-preview" aria-label="영상 기록">
+      <span>▶</span>
+      <strong>{summarizeMediaName(item.name)}</strong>
+    </div>
+  );
+}
+
+function CalendarView({
+  year,
+  month,
+  points,
+  archiveItems,
+  onSelect,
+  onMoveMonth,
+  onChangeMonth
+}: {
+  year: number;
+  month: number;
+  points: TimelinePoint[];
+  archiveItems: ArchiveItem[];
+  onSelect: (point: TimelinePoint) => void;
+  onMoveMonth: (offset: number) => void;
+  onChangeMonth: (year: number, month: number) => void;
+}) {
+  const pointByDate = useMemo(() => new Map(points.map((point) => [point.id, point])), [points]);
+  const availableYears = useMemo(() => getAvailableYears(archiveItems, year), [archiveItems, year]);
+  const firstWeekday = new Date(year, month - 1, 1).getDay();
+  const totalDays = new Date(year, month, 0).getDate();
+  const cells = [
+    ...Array.from({ length: firstWeekday }, (_, index) => ({ id: `blank-${index}`, day: null as number | null })),
+    ...Array.from({ length: totalDays }, (_, index) => ({ id: `day-${index + 1}`, day: index + 1 }))
+  ];
+  const weekdays = ["일", "월", "화", "수", "목", "금", "토"];
+
+  return (
+    <div className="calendar-view" aria-label={`${year}년 ${month}월 달력`}>
+      <div className="calendar-nav">
+        <button type="button" onClick={() => onMoveMonth(-1)} aria-label="이전 달">
+          이전 달
+        </button>
+        <div className="calendar-current">
+          <strong>{year}년 {month}월</strong>
+          <span>{points.length.toLocaleString()}일에 기록이 있습니다</span>
+        </div>
+        <button type="button" onClick={() => onMoveMonth(1)} aria-label="다음 달">
+          다음 달
+        </button>
+      </div>
+
+      <div className="calendar-jump">
+        <label>
+          <span>연도</span>
+          <span className="select-shell">
+            <select value={year} onChange={(event) => onChangeMonth(Number(event.target.value), month)}>
+              {availableYears.map((availableYear) => (
+                <option value={availableYear} key={availableYear}>
+                  {availableYear}
+                </option>
+              ))}
+            </select>
+          </span>
+        </label>
+        <label>
+          <span>월</span>
+          <span className="select-shell">
+            <select value={month} onChange={(event) => onChangeMonth(year, Number(event.target.value))}>
+              {Array.from({ length: 12 }, (_, index) => index + 1).map((availableMonth) => (
+                <option value={availableMonth} key={availableMonth}>
+                  {availableMonth}월
+                </option>
+              ))}
+            </select>
+          </span>
+        </label>
+      </div>
+
+      <div className="calendar-weekdays">
+        {weekdays.map((weekday) => (
+          <span key={weekday}>{weekday}</span>
+        ))}
+      </div>
+
+      <div className="calendar-grid">
+        {cells.map((cell) => {
+          if (!cell.day) return <span className="calendar-empty-cell" key={cell.id} />;
+
+          const date = `${year}-${String(month).padStart(2, "0")}-${String(cell.day).padStart(2, "0")}`;
+          const point = pointByDate.get(date);
+
+          return (
+            <button
+              type="button"
+              className="calendar-day"
+              data-has-records={point ? "true" : "false"}
+              key={cell.id}
+              disabled={!point}
+              onClick={() => point && onSelect(point)}
+              title={point ? `${date}: ${point.count}개 기록` : `${date}: 기록 없음`}
+            >
+              <strong>{cell.day}</strong>
+              {point ? (
+                <>
+                  <small>{point.count}</small>
+                  <span className="calendar-kind-marks">
+                    {point.kinds.map((kind) => (
+                      <i data-kind={kind} key={kind} />
+                    ))}
+                  </span>
+                </>
+              ) : null}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function ChatDayPanel({
+  chatView,
+  onClose
+}: {
+  chatView: {
+    item: ArchiveItem;
+    messages: ChatMessage[];
+    isLoading: boolean;
+    error: string | null;
+  };
+  onClose: () => void;
+}) {
+  return createPortal(
+    <aside className="chat-day-panel">
+      <div className="chat-day-header">
+        <div>
+          <p className="kicker">채팅 기록</p>
+          <h3>{chatView.item.date}</h3>
+          <span>{chatView.item.name}</span>
+        </div>
+        <button type="button" onClick={onClose}>
+          닫기
+        </button>
+      </div>
+
+      {chatView.isLoading ? <p className="chat-loading">그날의 메시지를 정리하는 중입니다...</p> : null}
+      {chatView.error ? <p className="chat-error">{chatView.error}</p> : null}
+
+      {!chatView.isLoading && !chatView.error ? (
+        <div className="chat-message-list">
+          {chatView.messages.length === 0 ? (
+            <p className="chat-empty">이 날짜에서 보여줄 메시지를 찾지 못했습니다.</p>
+          ) : (
+            chatView.messages.map((message, index) => (
+              <article className={`chat-message ${message.author ? "" : "continued"}`} key={`${message.time}-${index}`}>
+                {message.author ? (
+                  <div>
+                    <strong>{message.author}</strong>
+                    <span>{message.time}</span>
+                  </div>
+                ) : null}
+                <p>{message.content}</p>
+              </article>
+            ))
+          )}
+        </div>
+      ) : null}
+    </aside>,
+    document.body
+  );
+}
+
+function ProgressMeter({ progress }: { progress: ScanProgress | null }) {
+  const total = progress?.total ?? 0;
+  const processed = progress?.processed ?? 0;
+  const percent = total > 0 ? Math.round((processed / total) * 100) : 4;
+  const filename = progress?.current_path.split(/[\\/]/).pop();
+
+  return (
+    <div className="progress-meter" aria-label="스캔 진행률">
+      <div className="progress-label">
+        <span>{total > 0 ? `${processed} / ${total}` : "파일 목록 확인 중"}</span>
+        <strong>{total > 0 ? `${percent}%` : "..."}</strong>
+      </div>
+      <div className="progress-track">
+        <span style={{ width: `${Math.max(percent, 4)}%` }} />
+      </div>
+      {filename && filename !== "done" ? <small>{filename}</small> : null}
+    </div>
+  );
+}
+
+function AnalysisMeter({ progress }: { progress: AnalysisProgress }) {
+  const percent = progress.total > 0 ? Math.round((progress.processed / progress.total) * 100) : 0;
+  const filename = progress.current_path.split(/[\\/]/).pop();
+
+  return (
+    <div className="progress-meter analysis-meter" aria-label="일기 분석 진행률">
+      <div className="progress-label">
+        <span>일기 분석 {progress.processed} / {progress.total}</span>
+        <strong>{percent}%</strong>
+      </div>
+      <div className="progress-track">
+        <span style={{ width: `${Math.max(percent, 5)}%` }} />
+      </div>
+      {filename && filename !== "done" ? <small>{filename}</small> : <small>분석 결과를 캐시에 저장했습니다.</small>}
+    </div>
+  );
+}
+
+function ScannedFolderList({ folders, onRemove }: { folders: string[]; onRemove: (folder: string) => void }) {
+  if (folders.length === 0) {
+    return (
+      <div className="scanned-folders empty">
+        아직 스캔한 폴더가 없습니다.
+      </div>
+    );
+  }
+
+  return (
+    <div className="scanned-folders">
+      <strong>스캔한 폴더</strong>
+      <ul>
+        {folders.map((folder) => (
+          <li key={folder}>
+            <span>{folder}</span>
+            <button type="button" onClick={() => onRemove(folder)}>
+              빼기
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function DiaryDayPanel({
+  diaryView,
+  onClose
+}: {
+  diaryView: {
+    item: ArchiveItem;
+    content: string | null;
+    page: number | null;
+    isLoading: boolean;
+    error: string | null;
+  };
+  onClose: () => void;
+}) {
+  const [pdfUrl, setPdfUrl] = useState<string | null>(null);
+  const [pdfError, setPdfError] = useState(false);
+  const hasText = Boolean(diaryView.content?.trim());
+
+  useEffect(() => {
+    let isMounted = true;
+    setPdfUrl(null);
+    setPdfError(false);
+
+    if (diaryView.isLoading || hasText) return;
+
+    const cachedUrl = previewUrlCache.get(diaryView.item.source_path);
+    if (cachedUrl) {
+      setPdfUrl(buildFilePreviewUrl(cachedUrl, diaryView.item, diaryView.page ?? diaryView.item.page ?? getDayNumber(diaryView.item.date)));
+      return;
+    }
+
+    invoke<string>("get_file_data_url", { path: diaryView.item.source_path })
+      .then((url) => {
+        if (!isMounted) return;
+        rememberPreviewUrl(diaryView.item.source_path, url);
+        setPdfUrl(buildFilePreviewUrl(url, diaryView.item, diaryView.page ?? diaryView.item.page ?? getDayNumber(diaryView.item.date)));
+      })
+      .catch(() => {
+        if (!isMounted) return;
+        setPdfError(true);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [diaryView.isLoading, diaryView.item, diaryView.item.date, diaryView.item.page, diaryView.item.source_path, diaryView.page, hasText]);
+
+  return createPortal(
+    <aside className="chat-day-panel diary-day-panel">
+      <div className="chat-day-header">
+        <div>
+          <p className="kicker">일기 기록</p>
+          <h3>{diaryView.item.date}</h3>
+          <span>
+            {getRecordSubtitle(diaryView.item)}
+            {diaryView.page ? ` · PDF ${diaryView.page}쪽` : ""}
+          </span>
+        </div>
+        <button type="button" onClick={onClose}>
+          닫기
+        </button>
+      </div>
+
+      {diaryView.isLoading ? (
+        <p className="chat-empty">일기 내용을 읽는 중입니다.</p>
+      ) : null}
+
+      {!diaryView.isLoading && diaryView.error ? (
+        <p className="chat-empty">텍스트를 바로 읽지 못했습니다. 아래 PDF 원본으로 확인해 주세요.</p>
+      ) : null}
+
+      {!diaryView.isLoading && hasText ? (
+        <div className="diary-text-view">
+          <pre>{diaryView.content}</pre>
+        </div>
+      ) : null}
+
+      {!diaryView.isLoading && !hasText ? (
+        <div className="diary-pdf-view">
+          <p>이 PDF는 텍스트를 직접 뽑기 어려워서 원본 PDF를 앱 안에서 띄웠습니다.</p>
+          {pdfUrl ? <iframe src={pdfUrl} title={`${diaryView.item.date} 일기 PDF`} /> : null}
+          {!pdfUrl && !pdfError ? <p className="chat-empty">PDF를 불러오는 중입니다.</p> : null}
+          {pdfError ? (
+            <button type="button" className="primary-action" onClick={() => openOriginal(diaryView.item)}>
+              PDF 원본 열기
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </aside>,
+    document.body
+  );
+}
+
+function PhotoDataPreview({
+  item,
+  className,
+  showPlaceholderLabel = true,
+  onOpen
+}: {
+  item: ArchiveItem;
+  className: string;
+  showPlaceholderLabel?: boolean;
+  onOpen?: () => void;
+}) {
+  const previewRef = useRef<HTMLDivElement | null>(null);
+  const [isVisible, setIsVisible] = useState(false);
+  const [hasError, setHasError] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState(() => previewUrlCache.get(item.source_path) ?? "");
+
+  useEffect(() => {
+    setHasError(false);
+    setPreviewUrl(previewUrlCache.get(item.source_path) ?? "");
+    setIsVisible(false);
+  }, [item.source_path]);
+
+  useEffect(() => {
+    const node = previewRef.current;
+    if (!node || item.kind !== "photo") return;
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          setIsVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "360px" }
+    );
+
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [item.kind, item.source_path]);
+
+  useEffect(() => {
+    let isMounted = true;
+    if (item.kind !== "photo" || !isVisible || previewUrl || hasError) return;
+
+    invoke<string>("get_image_data_url", { path: item.source_path })
+      .then((url) => {
+        if (!isMounted) return;
+        rememberPreviewUrl(item.source_path, url);
+        setPreviewUrl(url);
+      })
+      .catch(() => {
+        if (!isMounted) return;
+        setHasError(true);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [hasError, isVisible, item.kind, item.source_path, previewUrl]);
+
+  if (hasError) {
+    if (onOpen) {
+      return (
+        <button className={`${className} broken-preview`} type="button" onClick={onOpen}>
+          이미지 열기
+        </button>
+      );
+    }
+
+    return <div className={`${className} broken-preview`} />;
+  }
+
+  const image = previewUrl ? (
+    <img src={previewUrl} alt={item.name} loading="lazy" decoding="async" onError={() => setHasError(true)} />
+  ) : showPlaceholderLabel ? (
+    <span>이미지 불러오는 중</span>
+  ) : (
+    <span aria-hidden="true" />
+  );
+
+  return (
+    <div className={className} ref={previewRef}>
+      {previewUrl && onOpen ? (
+        <button type="button" onClick={onOpen}>
+          {image}
+        </button>
+      ) : (
+        image
+      )}
+    </div>
+  );
+}
+
+function MediaPreview({ item }: { item: ArchiveItem }) {
+  if (item.kind === "photo") {
+    return (
+      <PhotoDataPreview
+        item={item}
+        className="media-preview photo-preview"
+        onOpen={() => openOriginal(item)}
+      />
+    );
+  }
+
+  if (item.kind === "video") {
+    return (
+      <button className="media-preview video-preview" type="button" onClick={() => openOriginal(item)}>
+        <i className="video-play-mark">▶</i>
+        <small>영상 열기</small>
+      </button>
+    );
+  }
+
+  return null;
+}
+
+function hasVisualPreview(item: ArchiveItem) {
+  return item.kind === "photo" || item.kind === "video";
+}
+
+function applyArchiveFilter(items: ArchiveItem[], filter: ArchiveFilter) {
+  const range = getFilterDateRange(filter);
+  const searchPathSet = new Set(filter.searchItemPaths);
+
+  return items.filter((item) => {
+    if (filter.kind !== "all" && item.kind !== filter.kind) return false;
+    if (filter.searchQuery && !searchPathSet.has(item.path)) return false;
+    if (item.date === "unknown") return !range.start && !range.end;
+    if (range.start && item.date < range.start) return false;
+    if (range.end && item.date > range.end) return false;
+    return true;
+  });
+}
+
+function getTodayMemories(items: ArchiveItem[]) {
+  const today = new Date();
+  const monthDay = `${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  const currentYear = String(today.getFullYear());
+
+  return items
+    .filter((item) => item.date !== "unknown" && item.date.slice(5) === monthDay && !item.date.startsWith(currentYear))
+    .sort((left, right) => right.date.localeCompare(left.date));
+}
+
+function groupTodayMemoriesByYearsAgo(items: ArchiveItem[]) {
+  const groups = new Map<string, ArchiveItem[]>();
+
+  items.forEach((item) => {
+    const yearsAgo = getYearsAgo(item.date);
+    if (yearsAgo <= 0) return;
+    const key = String(yearsAgo);
+    groups.set(key, [...(groups.get(key) ?? []), item]);
+  });
+
+  return [...groups.entries()]
+    .map(([key, groupItems]) => ({
+      key,
+      yearsAgo: Number(key),
+      label: `${Number(key).toLocaleString()}년 전`,
+      date: groupItems[0]?.date ?? "",
+      items: groupItems.sort((left, right) => left.kind.localeCompare(right.kind))
+    }))
+    .sort((left, right) => left.yearsAgo - right.yearsAgo);
+}
+
+function getYearsAgo(date: string) {
+  const year = Number(date.slice(0, 4));
+  const diff = new Date().getFullYear() - year;
+  return Number.isFinite(diff) ? diff : 0;
+}
+
+function getUnknownFileGroups(items: ArchiveItem[]) {
+  const groups = new Map<string, ArchiveItem[]>();
+
+  items.forEach((item) => {
+    const key = getFileExtensionKey(item);
+    groups.set(key, [...(groups.get(key) ?? []), item]);
+  });
+
+  return [...groups.entries()]
+    .map(([key, groupItems]) => ({
+      key,
+      label: getFileExtensionLabel(key),
+      items: groupItems.sort((left, right) => left.name.localeCompare(right.name))
+    }))
+    .sort((left, right) => {
+      if (left.key === "other") return 1;
+      if (right.key === "other") return -1;
+      return right.items.length - left.items.length || left.label.localeCompare(right.label);
+    });
+}
+
+function getFileExtensionKey(item: ArchiveItem) {
+  const name = item.name || item.source_path;
+  const extension = name.split(".").pop()?.trim().toLowerCase();
+
+  if (!extension || extension === name.toLowerCase()) return "other";
+  return extension;
+}
+
+function getFileExtensionLabel(extension: string) {
+  return extension === "other" ? "기타" : extension.toUpperCase();
+}
+
+function getUniqueSourceItems(items: ArchiveItem[]) {
+  const seen = new Set<string>();
+  const uniqueItems: ArchiveItem[] = [];
+
+  items.forEach((item) => {
+    if (seen.has(item.source_path)) return;
+    seen.add(item.source_path);
+    uniqueItems.push(item);
+  });
+
+  return uniqueItems;
+}
+
+function getUniqueSourcePaths(items: ArchiveItem[]) {
+  return [...new Set(items.map((item) => item.source_path).filter(Boolean))];
+}
+
+function getDuplicateGroups(items: ArchiveItem[]): DuplicateGroup[] {
+  const groups = new Map<string, ArchiveItem[]>();
+
+  getUniqueSourceItems(items).forEach((item) => {
+    if (item.size === 0) return;
+    const key = getArchiveContentSignature(item);
+    groups.set(key, [...(groups.get(key) ?? []), item]);
+  });
+
+  return [...groups.entries()]
+    .map(([key, groupItems]) => ({
+      key,
+      name: groupItems[0]?.name ?? "unknown",
+      size: groupItems[0]?.size ?? 0,
+      items: groupItems
+    }))
+    .filter((group) => new Set(group.items.map((item) => item.source_path)).size > 1)
+    .sort((left, right) => right.items.length - left.items.length);
+}
+
+function getAllTags(tags: RecordTagMap) {
+  return [...new Set(Object.values(tags).flat().filter(Boolean))].sort((left, right) => left.localeCompare(right));
+}
+
+function getRecordKey(item: ArchiveItem) {
+  return item.path;
+}
+
+function getFilterDateRange(filter: ArchiveFilter) {
+  const currentYear = new Date().getFullYear();
+
+  if (filter.dateMode === "this-year") {
+    return { start: `${currentYear}-01-01`, end: `${currentYear}-12-31` };
+  }
+
+  if (filter.dateMode === "recent-year") {
+    const end = new Date();
+    const start = new Date(end);
+    start.setFullYear(start.getFullYear() - 1);
+    return { start: toDateInputValue(start), end: toDateInputValue(end) };
+  }
+
+  if (filter.dateMode === "year" && /^\d{4}$/.test(filter.year)) {
+    return { start: `${filter.year}-01-01`, end: `${filter.year}-12-31` };
+  }
+
+  if (filter.dateMode === "month" && /^\d{4}-\d{2}$/.test(filter.month)) {
+    const [year, month] = filter.month.split("-").map(Number);
+    const lastDay = new Date(year, month, 0).getDate();
+    return { start: `${filter.month}-01`, end: `${filter.month}-${String(lastDay).padStart(2, "0")}` };
+  }
+
+  if (filter.dateMode === "custom") {
+    return { start: filter.startDate, end: filter.endDate };
+  }
+
+  return { start: "", end: "" };
+}
+
+function toDateInputValue(date: Date) {
+  return [
+    date.getFullYear(),
+    String(date.getMonth() + 1).padStart(2, "0"),
+    String(date.getDate()).padStart(2, "0")
+  ].join("-");
+}
+
+function getActiveFilterCount(filter: ArchiveFilter) {
+  return Number(filter.kind !== "all") + Number(filter.dateMode !== "all") + Number(Boolean(filter.searchQuery));
+}
+
+function loadLifeProfile(): LifeProfile | null {
+  try {
+    const rawProfile = window.localStorage.getItem(LIFE_PROFILE_STORAGE_KEY);
+    if (!rawProfile) return null;
+
+    const parsed = JSON.parse(rawProfile) as LifeProfile;
+    if (!parsed.name || !parsed.birthDate) return null;
+
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function saveLifeProfile(profile: LifeProfile) {
+  window.localStorage.setItem(LIFE_PROFILE_STORAGE_KEY, JSON.stringify(profile));
+}
+
+function loadLifeEvents(): LifeEvent[] {
+  try {
+    const rawEvents = window.localStorage.getItem(LIFE_EVENTS_STORAGE_KEY);
+    if (!rawEvents) return [];
+
+    const parsed = JSON.parse(rawEvents) as LifeEvent[];
+    return Array.isArray(parsed)
+      ? parsed
+          .filter((event) => event.id && isFullDate(event.date) && event.title)
+          .map((event) => ({ ...event, scope: event.scope ?? "major" }))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLifeEvents(events: LifeEvent[]) {
+  window.localStorage.setItem(LIFE_EVENTS_STORAGE_KEY, JSON.stringify(events));
+}
+
+function loadAppSettings(): AppSettings {
+  try {
+    const rawSettings = window.localStorage.getItem(LIFE_SETTINGS_STORAGE_KEY);
+    if (!rawSettings) return DEFAULT_SETTINGS;
+
+    const parsed = JSON.parse(rawSettings) as Partial<AppSettings>;
+    return normalizeAppSettings(parsed);
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
+
+function normalizeAppSettings(settings?: Partial<AppSettings>): AppSettings {
+  const diaryPatterns = settings?.diaryPatterns;
+
+  return {
+    ...DEFAULT_SETTINGS,
+    ...(settings ?? {}),
+    diaryPatterns: Array.isArray(diaryPatterns) && diaryPatterns.length > 0
+      ? diaryPatterns
+      : DEFAULT_DIARY_PATTERNS
+  };
+}
+
+function sanitizeSettingsForBackup(settings: AppSettings): AppSettings {
+  return settings;
+}
+
+function saveAppSettings(settings: AppSettings) {
+  window.localStorage.setItem(LIFE_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+}
+
+function parseDiaryPatternText(value: string) {
+  return [
+    ...new Set(
+      value
+        .split(/\r?\n|,/)
+        .map((pattern) => pattern.trim())
+        .filter(Boolean)
+    )
+  ];
+}
+
+type IcsParsedEvent = {
+  values: Record<string, string>;
+  params: Record<string, Record<string, string>>;
+};
+
+function parseIcsCalendarItems(text: string, sourcePath: string): ArchiveItem[] {
+  const lines = unfoldIcsLines(text);
+  const events: IcsParsedEvent[] = [];
+  let currentEvent: IcsParsedEvent | null = null;
+
+  lines.forEach((line) => {
+    const parsedLine = parseIcsLine(line);
+    if (!parsedLine) return;
+
+    if (parsedLine.name === "BEGIN" && parsedLine.value.toUpperCase() === "VEVENT") {
+      currentEvent = { values: {}, params: {} };
+      return;
+    }
+
+    if (parsedLine.name === "END" && parsedLine.value.toUpperCase() === "VEVENT") {
+      if (currentEvent) events.push(currentEvent);
+      currentEvent = null;
+      return;
+    }
+
+    if (!currentEvent) return;
+
+    const existingValue = currentEvent.values[parsedLine.name];
+    currentEvent.values[parsedLine.name] = existingValue
+      ? `${existingValue}\n${parsedLine.value}`
+      : parsedLine.value;
+    currentEvent.params[parsedLine.name] = parsedLine.params;
+  });
+
+  const modifiedMs = Date.now();
+  const items = events
+    .map((event, index) => calendarItemFromIcsEvent(event, sourcePath, text.length, modifiedMs, index))
+    .filter((item): item is ArchiveItem => Boolean(item));
+
+  return dedupeArchiveItems(items);
+}
+
+function unfoldIcsLines(text: string) {
+  const lines: string[] = [];
+
+  text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n").forEach((line) => {
+    if (/^[ \t]/.test(line) && lines.length > 0) {
+      lines[lines.length - 1] += line.slice(1);
+    } else {
+      lines.push(line);
+    }
+  });
+
+  return lines;
+}
+
+function parseIcsLine(line: string) {
+  const separatorIndex = line.indexOf(":");
+  if (separatorIndex < 0) return null;
+
+  const head = line.slice(0, separatorIndex);
+  const value = line.slice(separatorIndex + 1);
+  const [rawName, ...rawParams] = head.split(";");
+  const params: Record<string, string> = {};
+
+  rawParams.forEach((param) => {
+    const [key, paramValue = ""] = param.split("=");
+    if (key) params[key.toUpperCase()] = paramValue;
+  });
+
+  return {
+    name: rawName.toUpperCase(),
+    params,
+    value
+  };
+}
+
+function calendarItemFromIcsEvent(
+  event: IcsParsedEvent,
+  sourcePath: string,
+  size: number,
+  modifiedMs: number,
+  index: number
+): ArchiveItem | null {
+  const startValue = event.values.DTSTART;
+  const date = parseIcsDate(startValue);
+  if (!date) return null;
+
+  const title = unescapeIcsText(event.values.SUMMARY || "캘린더 일정").trim() || "캘린더 일정";
+  const description = unescapeIcsText(event.values.DESCRIPTION || "").trim();
+  const location = unescapeIcsText(event.values.LOCATION || "").trim();
+  const timeText = formatIcsTimeRange(startValue, event.values.DTEND);
+  const uid = event.values.UID || `${date}-${index}`;
+  const excerpt = [timeText, location ? `장소: ${location}` : "", description]
+    .filter(Boolean)
+    .join("\n");
+
+  return {
+    name: title,
+    path: `${sourcePath}#calendar-${date}-${sanitizeRecordId(uid)}-${index}`,
+    source_path: sourcePath,
+    kind: "calendar",
+    date,
+    size,
+    modified_ms: modifiedMs,
+    page: null,
+    excerpt: excerpt || null
+  };
+}
+
+function parseIcsDate(value = "") {
+  const match = value.match(/(\d{4})(\d{2})(\d{2})/);
+  if (!match) return null;
+
+  return `${match[1]}-${match[2]}-${match[3]}`;
+}
+
+function formatIcsTimeRange(startValue = "", endValue = "") {
+  const startTime = parseIcsTime(startValue);
+  const endTime = parseIcsTime(endValue);
+
+  if (!startTime && !endTime) return "하루 종일";
+  if (startTime && endTime) return `${startTime} - ${endTime}`;
+  return startTime ?? endTime ?? "";
+}
+
+function parseIcsTime(value = "") {
+  const match = value.match(/T(\d{2})(\d{2})/);
+  if (!match) return null;
+
+  return `${match[1]}:${match[2]}`;
+}
+
+function unescapeIcsText(value: string) {
+  return value
+    .replace(/\\n/gi, "\n")
+    .replace(/\\,/g, ",")
+    .replace(/\\;/g, ";")
+    .replace(/\\\\/g, "\\");
+}
+
+function sanitizeRecordId(value: string) {
+  return value.replace(/[^a-z0-9가-힣_-]+/gi, "-").slice(0, 80) || "event";
+}
+
+function searchIndexedArchiveItems(query: string, archiveItems: ArchiveItem[]) {
+  const normalizedQuery = query.trim().toLocaleLowerCase();
+  if (normalizedQuery.length < 2) return [];
+
+  const hits: ArchiveSearchHit[] = [];
+
+  for (const item of archiveItems) {
+    const fields = getIndexedSearchFields(item);
+    const matchedField = fields.find((field) => field.value.toLocaleLowerCase().includes(normalizedQuery));
+
+    if (!matchedField) continue;
+
+    hits.push({
+      item_path: item.path,
+      source_path: item.source_path,
+      matched_in: matchedField.label,
+      snippet: makeSearchSnippet(matchedField.value, normalizedQuery)
+    });
+
+    if (hits.length >= 240) break;
+  }
+
+  return hits;
+}
+
+function getIndexedSearchFields(item: ArchiveItem) {
+  const extension = getFileExtensionKey(item);
+  return [
+    { label: "파일명", value: item.name },
+    { label: "원본 파일명", value: getSourceFileName(item) },
+    { label: "날짜", value: item.date },
+    { label: "확장자", value: extension },
+    { label: "타입", value: `${item.kind} ${KIND_LABEL[item.kind]}` },
+    { label: "요약", value: item.excerpt ?? "" },
+    { label: "경로", value: item.source_path }
+  ].filter((field) => field.value);
+}
+
+function makeSearchSnippet(value: string, normalizedQuery: string) {
+  const normalizedValue = value.toLocaleLowerCase();
+  const matchIndex = normalizedValue.indexOf(normalizedQuery);
+  if (matchIndex < 0) return value.slice(0, 120);
+
+  const start = Math.max(0, matchIndex - 36);
+  const end = Math.min(value.length, matchIndex + normalizedQuery.length + 76);
+  const prefix = start > 0 ? "..." : "";
+  const suffix = end < value.length ? "..." : "";
+  return `${prefix}${value.slice(start, end)}${suffix}`;
+}
+
+function groupSearchHitsByDate(
+  hits: ArchiveSearchHit[],
+  itemByPath: Map<string, ArchiveItem>
+): ArchiveSearchDateGroup[] {
+  const groups = new Map<string, ArchiveSearchDateGroup>();
+
+  hits.forEach((hit) => {
+    const item = itemByPath.get(hit.item_path);
+    if (!item) return;
+
+    const date = item.date || "unknown";
+    const group = groups.get(date) ?? { date, hits: [], items: [] };
+    group.hits.push(hit);
+    if (!group.items.some((groupItem) => groupItem.path === item.path)) {
+      group.items.push(item);
+    }
+    groups.set(date, group);
+  });
+
+  return [...groups.values()].sort((left, right) => {
+    if (left.date === "unknown") return 1;
+    if (right.date === "unknown") return -1;
+    return right.date.localeCompare(left.date);
+  });
+}
+
+function loadScanLog(): ScanLogEntry[] {
+  return loadJsonArray<ScanLogEntry>(LIFE_SCAN_LOG_STORAGE_KEY);
+}
+
+function saveScanLog(log: ScanLogEntry[]) {
+  window.localStorage.setItem(LIFE_SCAN_LOG_STORAGE_KEY, JSON.stringify(log.slice(0, 500)));
+}
+
+function loadRecordTags(): RecordTagMap {
+  return loadJsonMap<string[]>(LIFE_RECORD_TAGS_STORAGE_KEY);
+}
+
+function saveRecordTags(tags: RecordTagMap) {
+  window.localStorage.setItem(LIFE_RECORD_TAGS_STORAGE_KEY, JSON.stringify(tags));
+}
+
+function clearLocalLifeData() {
+  [
+    LIFE_PROFILE_STORAGE_KEY,
+    LIFE_EVENTS_STORAGE_KEY,
+    LIFE_SETTINGS_STORAGE_KEY,
+    LIFE_SCAN_LOG_STORAGE_KEY,
+    LIFE_RECORD_TAGS_STORAGE_KEY
+  ].forEach((key) => window.localStorage.removeItem(key));
+}
+
+function loadJsonArray<T>(key: string): T[] {
+  try {
+    const rawValue = window.localStorage.getItem(key);
+    if (!rawValue) return [];
+    const parsed = JSON.parse(rawValue);
+    return Array.isArray(parsed) ? (parsed as T[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadJsonMap<T>(key: string): Record<string, T> {
+  try {
+    const rawValue = window.localStorage.getItem(key);
+    if (!rawValue) return {};
+    const parsed = JSON.parse(rawValue);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, T>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function createLifeEventId() {
+  return `event-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function getEventsForPoint(point: TimelinePoint, events: LifeEvent[]) {
+  if (point.isUnknown) return [];
+  if (isFullDate(point.id)) return events.filter((event) => event.date === point.id);
+  if (/^\d{4}-\d{2}$/.test(point.id)) return events.filter((event) => event.date.startsWith(point.id));
+  if (/^\d{4}$/.test(point.id)) {
+    return events.filter((event) => event.scope !== "minor" && event.date.startsWith(point.id));
+  }
+  return [];
+}
+
+function isFullDate(value: string) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value);
+}
+
+function formatKoreanDate(date: string) {
+  const [year, month, day] = date.split("-");
+  if (!year || !month || !day) return date;
+
+  return `${year}년 ${Number(month)}월 ${Number(day)}일`;
+}
+
+function formatDateTime(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+
+  return `${toDateInputValue(date)} ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
+function getPendingDiarySources(items: ArchiveItem[]) {
+  return [
+    ...new Set(
+      items
+        .filter((item) => item.kind === "diary" && item.excerpt === DIARY_PENDING_EXCERPT)
+        .map((item) => item.source_path)
+    )
+  ];
+}
+
+function replaceDiarySourceItems(currentItems: ArchiveItem[], sourcePath: string, analyzedItems: ArchiveItem[]) {
+  if (analyzedItems.length === 0) return currentItems;
+
+  return [
+    ...currentItems.filter((item) => !(item.kind === "diary" && item.source_path === sourcePath)),
+    ...analyzedItems
+  ].sort((left, right) => right.date.localeCompare(left.date) || left.name.localeCompare(right.name));
+}
+
+function mergeArchiveItems(currentItems: ArchiveItem[], incomingItems: ArchiveItem[]) {
+  return dedupeArchiveItems([...currentItems, ...incomingItems]).sort(
+    (left, right) => right.date.localeCompare(left.date) || left.name.localeCompare(right.name)
+  );
+}
+
+function dedupeArchiveItems(archiveItems: ArchiveItem[]) {
+  const sourceGroups = new Map<string, ArchiveItem[]>();
+
+  archiveItems.forEach((item) => {
+    const sourceKey = normalizeArchivePath(item.source_path || item.path);
+    sourceGroups.set(sourceKey, [...(sourceGroups.get(sourceKey) ?? []), item]);
+  });
+
+  const seenSourcePaths = new Set<string>();
+  const seenContentSignatures = new Set<string>();
+  const seenRecordContentSignatures = new Set<string>();
+  const merged = new Map<string, ArchiveItem>();
+
+  sourceGroups.forEach((groupItems, sourceKey) => {
+    const representative = groupItems[0];
+    if (!representative) return;
+
+    const contentSignature = getArchiveContentSignature(representative);
+
+    if (seenSourcePaths.has(sourceKey) || seenContentSignatures.has(contentSignature)) {
+      return;
+    }
+
+    seenSourcePaths.add(sourceKey);
+    seenContentSignatures.add(contentSignature);
+
+    const sourceRecords = new Map<string, ArchiveItem>();
+
+    groupItems.forEach((item) => {
+      sourceRecords.set(getArchiveRecordSignature(item), item);
+    });
+
+    sourceRecords.forEach((item) => {
+      const recordContentSignature = getArchiveRecordContentSignature(item);
+      if (recordContentSignature && seenRecordContentSignatures.has(recordContentSignature)) {
+        return;
+      }
+
+      if (recordContentSignature) {
+        seenRecordContentSignatures.add(recordContentSignature);
+      }
+
+      merged.set(item.path, item);
+    });
+  });
+
+  return [...merged.values()].sort((left, right) => right.date.localeCompare(left.date) || left.name.localeCompare(right.name));
+}
+
+function getArchiveContentSignature(item: ArchiveItem) {
+  return `${getSourceFileName(item).toLowerCase()}::${item.size}::${item.modified_ms}`;
+}
+
+function getArchiveRecordSignature(item: ArchiveItem) {
+  if (item.kind === "calendar") {
+    return `${item.kind}::${item.date}::${normalizeRecordText(item.name)}::${normalizeRecordText(item.excerpt ?? "")}`;
+  }
+
+  return `${item.kind}::${item.date}::${item.page ?? ""}`;
+}
+
+function getArchiveRecordContentSignature(item: ArchiveItem) {
+  if (!isFullDate(item.date)) return "";
+
+  if (item.kind === "diary" || item.kind === "text") {
+    const excerpt = normalizeRecordText(item.excerpt ?? "");
+    if (
+      !excerpt ||
+      excerpt === normalizeRecordText(DIARY_PENDING_EXCERPT) ||
+      excerpt === normalizeRecordText("Monthly diary day placeholder.")
+    ) {
+      return "";
+    }
+    return `${item.kind}::${item.date}::${excerpt}`;
+  }
+
+  if (item.kind === "chat") {
+    const title = normalizeRecordText(getRecordTitle(item));
+    const excerpt = normalizeRecordText(item.excerpt ?? "");
+    if (!title && !excerpt) return "";
+    return `${item.kind}::${item.date}::${title}::${excerpt}`;
+  }
+
+  if (item.kind === "calendar") {
+    const title = normalizeRecordText(item.name);
+    const excerpt = normalizeRecordText(item.excerpt ?? "");
+    if (!title && !excerpt) return "";
+    return `${item.kind}::${item.date}::${title}::${excerpt}`;
+  }
+
+  return "";
+}
+
+function normalizeRecordText(value: string) {
+  return value
+    .toLocaleLowerCase()
+    .replace(/첨부 이미지 \d+개/g, "")
+    .replace(/[·|]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function getSourceFileName(item: ArchiveItem) {
+  const cleanPath = (item.source_path || item.path).split("#")[0] ?? item.name;
+  return cleanPath.split(/[\\/]/).pop() || item.name || cleanPath;
+}
+
+function normalizeArchivePath(path: string) {
+  return path.split("#")[0].replace(/\\/g, "/").toLowerCase();
+}
+
+async function persistArchiveState(folders: string[], archiveItems: ArchiveItem[]) {
+  try {
+    const dedupedItems = dedupeArchiveItems(archiveItems);
+    await invoke("save_archive_state", {
+      state: {
+        folders,
+        items: dedupedItems
+      } satisfies ArchiveState
+    });
+  } catch {
+    // The app can still work for this session even if the local state file fails to save.
+  }
+}
+
+async function openOriginal(item: ArchiveItem) {
+  const path = getOriginalPathForAction(item);
+  if (!path) {
+    window.alert("원본 파일 경로를 찾을 수 없습니다.");
+    return;
+  }
+
+  await invoke("open_path", { path });
+}
+
+async function revealOriginal(item: ArchiveItem) {
+  const path = getOriginalPathForAction(item);
+
+  if (!path) {
+    window.alert("원본 파일 경로를 찾을 수 없습니다.");
+    return;
+  }
+
+  try {
+    await invoke("reveal_path", { path });
+  } catch (error) {
+    window.alert(error instanceof Error ? error.message : String(error));
+  }
+}
+
+function getOriginalPathForAction(item: ArchiveItem) {
+  const candidates = [item.source_path, item.path?.split("#")[0] ?? ""];
+
+  return candidates
+    .map((path) => path?.trim())
+    .find((path) => Boolean(path && path !== "unknown")) ?? "";
+}
+
+function rememberPreviewUrl(path: string, url: string) {
+  if (previewUrlCache.has(path)) {
+    previewUrlCache.delete(path);
+  }
+
+  previewUrlCache.set(path, url);
+
+  while (previewUrlCache.size > PREVIEW_URL_CACHE_LIMIT) {
+    const oldestKey = previewUrlCache.keys().next().value;
+    if (!oldestKey) break;
+    previewUrlCache.delete(oldestKey);
+  }
+}
+
+function playSound(path: string, volume = 0.3) {
+  const audio = new Audio(path);
+  audio.volume = volume;
+  audio.play().catch(() => {
+    // Some webviews block autoplay until the first user gesture. The app should stay quiet, not fail.
+  });
+}
+
+function buildPoints(items: ArchiveItem[], mode: TimelineMode, birthDate?: string, anchorDates: string[] = []): TimelinePoint[] {
+  const buckets = new Map<string, ArchiveItem[]>();
+  const birthBucketId = birthDate ? getBucketId(birthDate, mode) : null;
+
+  items.forEach((item) => {
+    const id = getBucketId(item.date, mode);
+    buckets.set(id, [...(buckets.get(id) ?? []), item]);
+  });
+
+  anchorDates.forEach((date) => {
+    if (!isFullDate(date)) return;
+    const id = getBucketId(date, mode);
+    if (!buckets.has(id)) buckets.set(id, []);
+  });
+
+  if (birthBucketId && !buckets.has(birthBucketId)) {
+    buckets.set(birthBucketId, []);
+  }
+
+  if (mode === "year" && birthDate) {
+    const birthYear = Number(birthDate.slice(0, 4));
+    const currentYear = new Date().getFullYear();
+
+    if (Number.isFinite(birthYear)) {
+      for (let year = birthYear; year <= currentYear; year += 1) {
+        const id = String(year);
+        if (!buckets.has(id)) buckets.set(id, []);
+      }
+    }
+  }
+
+  const sorted = [...buckets.entries()].sort(([left], [right]) => left.localeCompare(right));
+  const maxBucketCount = Math.max(0, ...sorted.map(([, bucketItems]) => bucketItems.length));
+
+  return sorted.map(([id, bucketItems], index) => {
+    const isBirth = id === birthBucketId;
+
+    return {
+      id,
+      label: getPointLabel(id, mode),
+      sublabel: isBirth ? "태어난 날" : getPointSublabel(id, mode),
+      count: bucketItems.length,
+      items: bucketItems,
+      position: getPointPosition(index, sorted.length, mode, isBirth),
+      side: index % 2 === 0 ? "up" : "down",
+      stemHeight: getStemHeight(bucketItems.length, maxBucketCount, isBirth),
+      heatLevel: getHeatLevel(bucketItems.length, maxBucketCount),
+      hasDiary: bucketItems.some((item) => item.kind === "diary"),
+      kinds: getKindsInItems(bucketItems),
+      isBirth
+    };
+  });
+}
+
+function buildUnknownPoint(items: ArchiveItem[]): TimelinePoint | null {
+  if (items.length === 0) return null;
+
+  return {
+    id: "unknown",
+    label: "미확인",
+    sublabel: "날짜 미확인",
+    count: items.length,
+    items,
+    position: 99,
+    side: "up",
+    stemHeight: getStemHeight(items.length, items.length),
+    heatLevel: getHeatLevel(items.length, items.length),
+    hasDiary: items.some((item) => item.kind === "diary"),
+    kinds: getKindsInItems(items),
+    isUnknown: true
+  };
+}
+
+function buildDatePoint(date: string, items: ArchiveItem[], birthDate?: string): TimelinePoint {
+  const isBirth = birthDate === date;
+
+  return {
+    id: date,
+    label: getPointLabel(date, "day"),
+    sublabel: isBirth ? "태어난 날" : getPointSublabel(date, "day"),
+    count: items.length,
+    items,
+    position: 50,
+    side: "up",
+    stemHeight: getStemHeight(items.length, items.length, isBirth),
+    heatLevel: getHeatLevel(items.length, items.length),
+    hasDiary: items.some((item) => item.kind === "diary"),
+    kinds: getKindsInItems(items),
+    isBirth
+  };
+}
+
+function getStemHeight(count: number, maxCount: number, isBirth = false) {
+  if (count <= 0) return isBirth ? 74 : 16;
+  if (maxCount <= 1) return isBirth ? 86 : 58;
+
+  const minHeight = isBirth ? 76 : 42;
+  const maxHeight = isBirth ? 190 : 220;
+  const ratio = Math.sqrt(count / maxCount);
+
+  return Math.round(minHeight + (maxHeight - minHeight) * ratio);
+}
+
+function getHeatLevel(count: number, maxCount: number): TimelineHeatLevel {
+  if (count <= 0) return "empty";
+  if (maxCount <= 1) return "medium";
+
+  const ratio = count / maxCount;
+  if (ratio >= 0.82) return "peak";
+  if (ratio >= 0.48) return "high";
+  if (ratio >= 0.18) return "medium";
+  return "low";
+}
+
+function getPointPosition(index: number, pointCount: number, mode: TimelineMode, isBirth: boolean) {
+  if (pointCount === 1) return isBirth ? 10 : 50;
+
+  const progress = index / Math.max(pointCount - 1, 1);
+  if (mode === "year") return 10 + progress * 85;
+
+  return 5 + progress * 90;
+}
+
+function buildEventMarkers(
+  events: LifeEvent[],
+  points: TimelinePoint[],
+  mode: TimelineMode,
+  selectedYear: string | null
+) {
+  const markerPoints = points
+    .filter((point) => {
+      if (point.isUnknown) return false;
+      if (mode === "day") return isFullDate(point.id);
+      if (mode === "month") return /^\d{4}-\d{2}$/.test(point.id);
+      return /^\d{4}$/.test(point.id);
+    })
+    .sort((left, right) => left.id.localeCompare(right.id));
+
+  if (markerPoints.length === 0) return [];
+
+  const pointPositions = new Map(markerPoints.map((point) => [point.id, point.position]));
+  const defaultStep = markerPoints.length > 1 ? markerPoints[1].position - markerPoints[0].position : 12;
+
+  return events
+    .filter((event) => {
+      if (!isFullDate(event.date)) return false;
+      if (mode === "year" && event.scope === "minor") return false;
+      if (mode !== "year" && selectedYear && !event.date.startsWith(`${selectedYear}-`)) return false;
+      return true;
+    })
+    .map((event) => {
+      const [yearText, monthText, dayText] = event.date.split("-");
+      const id = mode === "day" ? event.date : mode === "month" ? `${yearText}-${monthText}` : yearText;
+      const startPosition = pointPositions.get(id);
+
+      if (startPosition === undefined) return null;
+
+      const nextPoint = markerPoints.find((point) => point.id > id);
+      const progress =
+        mode === "day"
+          ? 0
+          : mode === "month"
+            ? (Number(dayText) - 1) / Math.max(1, daysInMonth(Number(yearText), Number(monthText)) - 1)
+            : getYearProgress(Number(yearText), Number(monthText), Number(dayText));
+      const nextPosition =
+        mode === "month" || mode === "day"
+          ? Math.min(97, startPosition + defaultStep)
+          : nextPoint?.position ?? Math.min(97, startPosition + defaultStep);
+      const yearSpan = mode === "year" && nextPoint ? Math.max(1, Number(nextPoint.id) - Number(yearText)) : 1;
+      const scaledProgress = mode === "year" ? progress / yearSpan : progress;
+      const position = Math.min(96, Math.max(5, startPosition + (nextPosition - startPosition) * scaledProgress));
+      const nearestPoint = markerPoints.reduce<TimelinePoint | null>((nearest, point) => {
+        if (!nearest) return point;
+        return Math.abs(point.position - position) < Math.abs(nearest.position - position) ? point : nearest;
+      }, null);
+      const isCloseToPoint = nearestPoint ? Math.abs(nearestPoint.position - position) < 3.2 : false;
+      const side = isCloseToPoint && nearestPoint?.side === "down" ? "up" : "down";
+      const tone = event.scope === "minor" ? "green" : "blue";
+
+      return { event, position, side, tone };
+    })
+    .filter((marker): marker is { event: LifeEvent; position: number; side: "up" | "down"; tone: "blue" | "green" } => Boolean(marker))
+    .sort((left, right) => left.position - right.position);
+}
+
+function getYearProgress(year: number, month: number, day: number) {
+  const current = new Date(year, month - 1, day).getTime();
+  const start = new Date(year, 0, 1).getTime();
+  const end = new Date(year + 1, 0, 1).getTime();
+
+  if (!Number.isFinite(current) || end <= start) return 0;
+  return Math.min(0.98, Math.max(0, (current - start) / (end - start)));
+}
+
+function getLifeMapFocusRange(page: number, maxPage: number) {
+  if (maxPage <= 0) return { left: 0, width: 100 };
+
+  const width = 100 / (maxPage + 1);
+  return {
+    left: Math.max(0, Math.min(100 - width, page * width)),
+    width
+  };
+}
+
+function getTimelineDisplayPosition(position: number, page: number, pageCount: number) {
+  if (pageCount <= 1) return position;
+  return (position / 100) * pageCount * 100 - page * 100;
+}
+
+function isTimelineDisplayPositionVisible(position: number) {
+  return position >= -8 && position <= 108;
+}
+
+function getLifeMapStarTop(index: number, point: TimelinePoint) {
+  if (point.isBirth) return 50;
+
+  const wave = Math.sin(index * 0.72) * 18;
+  const drift = Math.cos(index * 0.31) * 7;
+  const heatPull = point.heatLevel === "peak" ? -5 : point.heatLevel === "high" ? 4 : 0;
+
+  return Math.max(18, Math.min(82, 50 + wave + drift + heatPull));
+}
+
+function getLifeMapEventTop(index: number) {
+  return index % 2 === 0 ? 23 : 77;
+}
+
+function getLifeMapEventPosition(points: TimelinePoint[], date: string) {
+  if (!isFullDate(date)) return null;
+
+  const [yearText, monthText, dayText] = date.split("-");
+  const yearPointIndex = points.findIndex((point) => point.id === yearText);
+  if (yearPointIndex < 0) return null;
+
+  const yearPoint = points[yearPointIndex];
+  const nextPoint = points[yearPointIndex + 1];
+  const progress = getYearProgress(Number(yearText), Number(monthText), Number(dayText));
+  const nextPosition = nextPoint?.position ?? Math.min(96, yearPoint.position + 3);
+
+  return Math.min(96, Math.max(4, yearPoint.position + (nextPosition - yearPoint.position) * progress));
+}
+
+function daysInMonth(year: number, month: number) {
+  return new Date(year, month, 0).getDate();
+}
+
+function getDayNumber(date: string) {
+  if (!isFullDate(date)) return null;
+  const day = Number(date.slice(8, 10));
+  return Number.isFinite(day) && day > 0 ? day : null;
+}
+
+function getKindsInItems(items: ArchiveItem[]) {
+  const order: ArchiveKind[] = ["diary", "calendar", "photo", "video", "chat", "text", "music", "other"];
+  return order.filter((kind) => items.some((item) => item.kind === kind));
+}
+
+function getKindMarkTitle(kinds: ArchiveKind[]) {
+  return kinds.map((kind) => KIND_LABEL[kind]).join(", ");
+}
+
+function getPointTitle(point: TimelinePoint) {
+  if (point.isBirth) return `${point.id}: 태어난 날`;
+  if (point.count === 0) return `${point.label}: 기록 없음`;
+  return `${point.label}: ${point.count}개 기록`;
+}
+
+function getAvailableYears(items: ArchiveItem[], fallbackYear: number) {
+  const years = new Set<number>([fallbackYear]);
+
+  items.forEach((item) => {
+    if (item.date !== "unknown") {
+      const year = Number(item.date.slice(0, 4));
+      if (Number.isFinite(year)) years.add(year);
+    }
+  });
+
+  return [...years].sort((left, right) => left - right);
+}
+
+function getBucketId(date: string, mode: TimelineMode) {
+  if (mode === "year") return date.slice(0, 4);
+  if (mode === "month") return date.slice(0, 7);
+  return date;
+}
+
+function getPointLabel(id: string, mode: TimelineMode) {
+  if (mode === "year") return id;
+  if (mode === "month") return `${Number(id.slice(5, 7))}월`;
+  return `${Number(id.slice(8, 10))}`;
+}
+
+function getPointSublabel(id: string, mode: TimelineMode) {
+  if (mode === "year") return "연도";
+  if (mode === "month") return `${id.slice(0, 4)}년`;
+  return `${id.slice(0, 4)}년 ${Number(id.slice(5, 7))}월`;
+}
+
+function getPointHeading(point: TimelinePoint) {
+  if (point.isBirth) return `${point.id} 태어난 날`;
+  return point.isUnknown ? "날짜 미확인" : point.id;
+}
+
+function getPointDescription(point: TimelinePoint) {
+  if (point.isUnknown) return "날짜를 읽지 못한 기록들을 따로 모았습니다.";
+  if (point.isBirth) return "여기서 LifeLine이 시작됩니다. 원하면 이 날을 중요한 날로 표시해 둘 수 있습니다.";
+  return "이 날 발견된 기록을 종류별로 모았습니다.";
+}
+
+function renderModeLabel(mode: TimelineMode, year: string | null, month: string | null) {
+  if (mode === "year") return "전체 연도";
+  if (mode === "month") return `${year}년의 월`;
+  return `${year}년 ${Number(month)}월의 날짜`;
+}
+
+function getKindSummary(items: ArchiveItem[]) {
+  const order: ArchiveKind[] = ["diary", "calendar", "photo", "video", "chat", "text", "music", "other"];
+  const counts = items.reduce(
+    (accumulator, item) => {
+      accumulator[item.kind] += 1;
+      return accumulator;
+    },
+    {
+      photo: 0,
+      video: 0,
+      diary: 0,
+      chat: 0,
+      text: 0,
+      music: 0,
+      calendar: 0,
+      other: 0,
+      unknown: 0
+    } satisfies Record<ArchiveKind, number>
+  );
+
+  return order
+    .filter((kind) => counts[kind] > 0)
+    .map((kind) => ({ kind, count: counts[kind] }));
+}
+
+function getRecordTitle(item: ArchiveItem) {
+  if (item.kind === "chat") {
+    if (isKakaoTalkRecord(item)) {
+      const roomName = extractKakaoTalkRoomName(item);
+      return roomName ? `${roomName} 카카오톡 대화` : "카카오톡 대화";
+    }
+    const discordTitle = extractDiscordChatName(item);
+    if (!discordTitle) return "Discord 대화";
+
+    return looksLikeDiscordRoomName(discordTitle) ? `${discordTitle} 채팅방` : `${discordTitle}님과의 대화`;
+  }
+
+  if (item.kind === "diary") return item.page ? `${item.date} 일기` : "일기 기록";
+  if (item.kind === "photo") return "사진 기록";
+  if (item.kind === "video") return "영상 기록";
+  if (item.kind === "text") return "텍스트 기록";
+  if (item.kind === "music") return "음악 기록";
+  if (item.kind === "calendar") return item.name || "캘린더 일정";
+  if (item.kind === "other") return "기타 기록";
+  if (item.kind === "unknown") return "미확인 기록";
+
+  return item.name;
+}
+
+function getRecordSubtitle(item: ArchiveItem) {
+  if (item.kind === "chat") {
+    const count = extractMessageCount(item.excerpt);
+    return [isKakaoTalkRecord(item) ? "카카오톡 TXT" : "Discord HTML", item.date, count ? `메시지 ${count}개` : null]
+      .filter(Boolean)
+      .join(" · ");
+  }
+
+  if (item.kind === "diary") return `PDF 일기 · ${summarizeSourceName(cleanSourceName(item.name))}`;
+  if (item.kind === "photo") return `이미지 · ${summarizeSourceName(cleanSourceName(item.name))}`;
+  if (item.kind === "video") return `동영상 · ${summarizeSourceName(cleanSourceName(item.name))}`;
+  if (item.kind === "text") return `텍스트 · ${summarizeSourceName(cleanSourceName(item.name))}`;
+  if (item.kind === "music") return `음악 · ${summarizeSourceName(cleanSourceName(item.name))}`;
+  if (item.kind === "calendar") return `캘린더 일정 · ${item.date}`;
+  if (item.kind === "other") return `기타 · ${summarizeSourceName(cleanSourceName(item.name))}`;
+  if (item.kind === "unknown") return `미확인 · ${summarizeSourceName(cleanSourceName(item.name))}`;
+
+  return summarizeSourceName(cleanSourceName(item.name));
+}
+
+function isKakaoTalkRecord(item: ArchiveItem) {
+  const source = `${item.source_path} ${item.name}`.toLowerCase();
+  return source.includes("kakaotalk") || source.includes("kakao") || source.includes("talk_");
+}
+
+function extractKakaoTalkRoomName(item: ArchiveItem) {
+  const embeddedName = item.name.match(/카카오톡\s*-\s*([^-#]+)/)?.[1]?.trim();
+  if (embeddedName) return normalizeKakaoTalkRoomName(embeddedName);
+
+  const pathParts = `${item.source_path}/${item.name}`
+    .split(/[\\/]/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+
+  for (let index = pathParts.length - 1; index >= 0; index -= 1) {
+    const roomName = kakaoTalkRoomNameFromPathPart(pathParts[index]);
+    if (roomName) return roomName;
+  }
+
+  return null;
+}
+
+function kakaoTalkRoomNameFromPathPart(part: string) {
+  const withoutExtension = part.replace(/\.[^.]+$/, "").trim();
+  const kakaotalkMatch = withoutExtension.match(/(?:Kakaotalk|KakaoTalk|카카오톡)[_\-\s]*(?:Chat|채팅)?[_\-\s]*(.+)$/i);
+  if (kakaotalkMatch?.[1]) return normalizeKakaoTalkRoomName(kakaotalkMatch[1]);
+
+  if (/^Talk[_\-\s]/i.test(withoutExtension)) return null;
+  return null;
+}
+
+function normalizeKakaoTalkRoomName(value: string) {
+  return value
+    .replace(/^Chat[_\-\s]*/i, "")
+    .replace(/^채팅방?[_\-\s]*/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function extractDiscordChatName(item: ArchiveItem) {
+  const candidates = [item.name, item.source_path, getSourceFileName(item)];
+
+  for (const candidate of candidates) {
+    const discordName = extractDiscordTargetName(candidate);
+    if (discordName) return discordName;
+  }
+
+  return null;
+}
+
+function extractDiscordTargetName(value: string) {
+  const cleaned = cleanSourceName(value.split(/[\\/]/).pop() || value);
+  const directMessage = cleaned.match(/Direct Messages\s*-\s*(.+?)(?:\s*\[[^\]]+\]|$)/i)?.[1]?.trim();
+  if (directMessage) return directMessage;
+
+  const discordTitle = cleaned.match(/Discord\s*-\s*(.+)$/i)?.[1]?.trim();
+  if (discordTitle && !/^대화$/i.test(discordTitle)) return discordTitle.replace(/\s*\[[^\]]+\]$/, "").trim();
+
+  return null;
+}
+
+function looksLikeDiscordRoomName(value: string) {
+  return value.includes("/") || value.includes("#") || value.includes(" / ");
+}
+
+function cleanSourceName(name: string) {
+  return name
+    .replace(/^\d{4}-\d{2}-\d{2} chat - /, "")
+    .replace(/^\d{4}-\d{2}-\d{2} diary - /, "")
+    .replace(/^\d{4}-\d{2}-\d{2} calendar - /, "")
+    .replace(/^\d{4}-\d{2} monthly diary - /, "")
+    .replace(/\.[^.]+$/, "")
+    .trim();
+}
+
+function summarizeSourceName(name: string) {
+  const dateTime = extractReadableDateTime(name);
+  if (dateTime) return dateTime;
+
+  const withoutIds = name
+    .replace(/\[[^\]]+\]/g, "")
+    .replace(/[a-f0-9]{12,}/gi, "")
+    .replace(/[_-]{2,}/g, "-")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+
+  return truncateMiddle(withoutIds || name, 42);
+}
+
+function summarizeMediaName(name: string) {
+  const cleaned = cleanSourceName(name);
+  const dateTime = extractReadableDateTime(cleaned);
+  const meaningfulName = cleaned
+    .replace(/\b(19|20)\d{2}[-_.\s]?\d{2}[-_.\s]?\d{2}\b/g, " ")
+    .replace(/\b\d{6,8}[_-]?\d{4,6}\b/g, " ")
+    .replace(/\b\d{4}[-_.]\d{2}[-_.]\d{2}\b/g, " ")
+    .replace(/\b\d{2}[-_.]\d{2}[-_.]\d{2}\b/g, " ")
+    .replace(/\b\d{2}[:시]\d{2}([:분]\d{2})?\b/g, " ")
+    .replace(/\b(vid|mov|img|dsc|kakaotalk|video|screenrecording|recording|clip)\b/gi, " ")
+    .replace(/\b(mp4|mov|webm|avi|mkv)\b/gi, " ")
+    .replace(/[_-]+/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+
+  if (/[\p{L}\uAC00-\uD7A3]/u.test(meaningfulName) && meaningfulName.length >= 2) {
+    return truncateMiddle(meaningfulName, 26);
+  }
+
+  return dateTime || truncateMiddle(cleaned || "영상 기록", 26);
+}
+
+function buildFilePreviewUrl(url: string, item: ArchiveItem, pageHint?: number | null) {
+  if (!item.source_path.toLowerCase().endsWith(".pdf") || !pageHint) return url;
+  return `${url}#page=${Math.max(1, pageHint)}`;
+}
+
+function extractReadableDateTime(name: string) {
+  const compact = name.match(/(19|20)(\d{2})(\d{2})(\d{2})[_-]?(\d{2})?(\d{2})?/);
+  if (compact) {
+    const [, century, year, month, day, hour, minute] = compact;
+    return `${century}${year}-${month}-${day}${hour && minute ? ` ${hour}:${minute}` : ""}`;
+  }
+
+  const separated = name.match(/((?:19|20)\d{2})[-_.](\d{2})[-_.](\d{2})(?:[-_](\d{2})h?(\d{2})m?)?/);
+  if (separated) {
+    const [, year, month, day, hour, minute] = separated;
+    return `${year}-${month}-${day}${hour && minute ? ` ${hour}:${minute}` : ""}`;
+  }
+
+  return null;
+}
+
+function extractMessageCount(excerpt: string | null) {
+  return excerpt?.match(/^(\d+)\s+chat messages/)?.[1] ?? null;
+}
+
+function truncateMiddle(value: string, maxLength: number) {
+  if (value.length <= maxLength) return value;
+
+  const sideLength = Math.floor((maxLength - 1) / 2);
+  return `${value.slice(0, sideLength)}…${value.slice(-sideLength)}`;
+}
+
+function getDrillState(point: TimelinePoint, transition: DrillTransition | null) {
+  if (!transition) return "idle";
+  return point.id === transition.id ? "focus" : "away";
+}
+
+function getPushDistance(point: TimelinePoint, transition: DrillTransition | null) {
+  if (!transition || point.id === transition.id) return 0;
+  return point.position < transition.position ? -150 : 150;
+}
+
+function localizeExcerpt(excerpt: string) {
+  const chatCount = extractMessageCount(excerpt);
+  if (chatCount) return `${chatCount}개의 채팅 메시지가 이 날짜에 있습니다.`;
+
+  return excerpt
+    .replace("chat messages found on this date.", "개의 채팅 메시지가 이 날짜에 있습니다.")
+    .replace(DIARY_PENDING_EXCERPT, "빠른 등록 완료. 날짜별 분리는 뒤에서 분석 중입니다.")
+    .replace("Monthly diary day placeholder.", "PDF 텍스트를 자동으로 나누지 못했습니다. 일기 보기에서 앱 안으로 원본 PDF를 열 수 있습니다.")
+    .replace("Could not find day markers in the PDF text, so it is grouped as a monthly diary.", "PDF에서 날짜 표시를 찾지 못해 월간 일기로 묶었습니다.");
+}
+
+function summarizePath(path: string) {
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  if (parts.length <= 2) return path;
+  return `${parts[parts.length - 2]}\\${parts[parts.length - 1]}`;
+}
+
+function normalizeFolderPath(path: string) {
+  return path
+    .trim()
+    .replace(/\//g, "\\")
+    .replace(/\\+/g, "\\")
+    .replace(/\\+$/, "")
+    .toLowerCase();
+}
+
+function isSameFolder(left: string, right: string) {
+  return normalizeFolderPath(left) === normalizeFolderPath(right);
+}
+
+function isPathInsideFolder(path: string, folder: string) {
+  const normalizedPath = normalizeFolderPath(path);
+  const normalizedFolder = normalizeFolderPath(folder);
+  return normalizedPath === normalizedFolder || normalizedPath.startsWith(`${normalizedFolder}\\`);
+}
+
+function formatBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
+}
+
+export default App;
