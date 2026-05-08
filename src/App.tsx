@@ -1,4 +1,4 @@
-import { type CSSProperties, type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type FormEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -11,6 +11,19 @@ type LifeViewMode = "travel" | "map";
 type TransitionDirection = "forward" | "backward";
 type BackDestination = "home" | "today";
 type TimelineHeatLevel = "empty" | "low" | "medium" | "high" | "peak";
+type RecordIconId =
+  | "photo"
+  | "video"
+  | "music"
+  | "pdf"
+  | "diary"
+  | "text"
+  | "calendar"
+  | "kakao"
+  | "discord"
+  | "web"
+  | "other"
+  | "unknown";
 
 type ArchiveItem = {
   name: string;
@@ -61,8 +74,11 @@ type AppSettings = {
   soundEnabled: boolean;
   soundVolume: number;
   showIntroOnLaunch: boolean;
+  motionLevel: MotionLevel;
   diaryPatterns: string[];
 };
+
+type MotionLevel = "full" | "reduced" | "off";
 
 type BackupPayload = {
   version: number;
@@ -210,6 +226,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   soundEnabled: true,
   soundVolume: 0.42,
   showIntroOnLaunch: true,
+  motionLevel: "full",
   diaryPatterns: DEFAULT_DIARY_PATTERNS
 };
 
@@ -387,6 +404,28 @@ const KIND_LABEL: Record<ArchiveKind, string> = {
   calendar: "일정",
   other: "기타",
   unknown: "미확인"
+};
+
+const RECORD_ICON_REGISTRY: Record<
+  RecordIconId,
+  {
+    label: string;
+    glyph: string;
+    assetPath?: string;
+  }
+> = {
+  photo: { label: "사진", glyph: "▧" },
+  video: { label: "영상", glyph: "▶" },
+  music: { label: "음악", glyph: "♪" },
+  pdf: { label: "PDF", glyph: "P" },
+  diary: { label: "일기", glyph: "✎" },
+  text: { label: "문서", glyph: "T" },
+  calendar: { label: "일정", glyph: "◇" },
+  kakao: { label: "카카오톡", glyph: "K", assetPath: "/icons/Kakaotalk.ico" },
+  discord: { label: "Discord", glyph: "D", assetPath: "/icons/Discord.ico" },
+  web: { label: "웹 기록", glyph: "◎" },
+  other: { label: "기타", glyph: "•" },
+  unknown: { label: "미확인", glyph: "?" }
 };
 
 const EMPTY_FILTER: ArchiveFilter = {
@@ -1483,7 +1522,7 @@ function App() {
 
   return (
     <>
-    <main className={`lifeline-stage app-main ${introState === "intro" ? "intro-playing" : "ready-main"}`}>
+    <main className={`lifeline-stage app-main ${introState === "intro" ? "intro-playing" : "ready-main"} motion-${settings.motionLevel}`}>
       <header className="topbar">
         <div>
           <p className="kicker">LifeLine</p>
@@ -1728,6 +1767,21 @@ function App() {
                 key={`${mode}-${selectedYear ?? "all"}-${selectedMonth ?? "all"}`}
                 aria-label="LifeLine timeline"
               >
+                <svg className="timeline-ribbon-flow" viewBox="0 0 1200 120" preserveAspectRatio="none" aria-hidden="true">
+                  <defs>
+                    <filter id="timeline-ribbon-glow" x="-8%" y="-80%" width="116%" height="260%">
+                      <feGaussianBlur stdDeviation="1.7" result="softGlow" />
+                      <feMerge>
+                        <feMergeNode in="softGlow" />
+                        <feMergeNode in="SourceGraphic" />
+                      </feMerge>
+                    </filter>
+                  </defs>
+                  <path className="timeline-ribbon-strand strand-a" d="M -120 60 C 80 42, 230 78, 390 58 S 690 42, 850 60 S 1080 78, 1320 58" />
+                  <path className="timeline-ribbon-strand strand-b" d="M -120 60 C 80 78, 230 42, 390 62 S 690 78, 850 60 S 1080 42, 1320 62" />
+                  <path className="timeline-ribbon-strand strand-c" d="M -120 58 C 90 50, 250 70, 420 58 S 720 48, 880 60 S 1100 70, 1320 56" />
+                  <path className="timeline-ribbon-strand strand-d" d="M -120 62 C 90 70, 250 50, 420 62 S 720 72, 880 60 S 1100 50, 1320 64" />
+                </svg>
                 <div className="horizon-line" />
                 <div className="horizon-glow" />
                 <span className="present-label">오늘 현재</span>
@@ -1963,6 +2017,8 @@ function LifeMapView({
         <span>Now</span>
       </div>
       <div className="life-map-field">
+        <span className="life-map-end-label life-map-end-label-birth">BIRTH</span>
+        <span className="life-map-end-label life-map-end-label-now">NOW</span>
         <span
           className="life-map-focus"
           style={{
@@ -1993,6 +2049,19 @@ function LifeMapView({
               } as CSSProperties}
               title={getPointTitle(point)}
             >
+              {getLifeMapDustOffsets(point.heatLevel).map((offset, dustIndex) => (
+                <em
+                  aria-hidden="true"
+                  className="life-map-dust"
+                  key={dustIndex}
+                  style={{
+                    "--dust-x": `${offset.x}px`,
+                    "--dust-y": `${offset.y}px`,
+                    "--dust-size": `${offset.size}px`,
+                    "--dust-delay": `${dustIndex * 70}ms`
+                  } as CSSProperties}
+                />
+              ))}
               <i />
               <span>{point.label}</span>
               {yearEvents.length > 0 ? <b>{yearEvents.length}</b> : null}
@@ -2012,19 +2081,24 @@ function LifeMapView({
               onClick={() => onOpenDate(event)}
               style={{
                 left: `${position}%`,
-                top: `${getLifeMapEventTop(index)}%`,
-                "--event-index": index
+                "--event-index": index,
+                "--event-line-length": `${getLifeMapEventLength(index)}px`
               } as CSSProperties}
+              data-side={getLifeMapEventSide(index)}
               title={`${event.date} ${event.title}`}
             >
               <i />
-              <span>{event.title}</span>
+              <em aria-hidden="true" />
+              <span>
+                <strong>{event.title}</strong>
+                <small>{formatEventDateShort(event.date)}</small>
+              </span>
             </button>
           );
         })}
       </div>
       <p className="life-map-caption">
-        흐린 별은 비어 있던 해, 금빛이 강할수록 기록이 밀집된 시기입니다.
+        흐린 빛은 비어 있던 해, 금빛은 기록이 머문 시간입니다.
       </p>
     </section>
   );
@@ -2102,7 +2176,7 @@ function UnknownFilesPanel({
                   <div className="tool-actions">
                     <button type="button" onClick={() => openOriginal(item)}>원본 열기</button>
                     <button type="button" onClick={() => revealOriginal(item)}>폴더에서 보기</button>
-                    <button type="button" className="danger-button" onClick={() => onRequestDelete([item])}>삭제</button>
+                    <button type="button" className="danger-button" onClick={() => onRequestDelete([item])}>앱에서만 삭제</button>
                   </div>
                   <UnknownFileClassifier item={item} onApply={onClassifyItem} />
                 </article>
@@ -2557,6 +2631,17 @@ function SettingsPanel({
               />
               시작할 때 인트로 보기
             </label>
+            <label>
+              움직임 효과
+              <select
+                value={settings.motionLevel}
+                onChange={(event) => onSettingsChange({ motionLevel: event.target.value as MotionLevel })}
+              >
+                <option value="full">Full - 빛결과 호흡감 켜기</option>
+                <option value="reduced">Reduced - 은은하게 줄이기</option>
+                <option value="off">Off - 반복 움직임 끄기</option>
+              </select>
+            </label>
             <div className="tool-actions">
               <button type="button" onClick={onReplayIntro}>인트로 다시 보기</button>
               <button type="button" onClick={onShowDatabasePath}>DB 위치 보기</button>
@@ -2822,7 +2907,9 @@ function DayDetail({
   const [isEventFormOpen, setIsEventFormOpen] = useState(false);
   const [eventTitle, setEventTitle] = useState("");
   const [eventDescription, setEventDescription] = useState("");
+  const [isSelectionMode, setIsSelectionMode] = useState(false);
   const [selectedSourcePaths, setSelectedSourcePaths] = useState<string[]>([]);
+  const [lastSelectedSourcePath, setLastSelectedSourcePath] = useState<string | null>(null);
   const [chatView, setChatView] = useState<{
     item: ArchiveItem;
     messages: ChatMessage[];
@@ -2872,10 +2959,12 @@ function DayDetail({
     () => getUniqueSourceItems(point.items.filter((item) => selectedSourcePaths.includes(item.source_path))),
     [point.items, selectedSourcePaths]
   );
+  const filteredSelectionItems = useMemo(() => getUniqueSourceItems(filteredItems), [filteredItems]);
 
   useEffect(() => {
     const availableSourcePaths = new Set(point.items.map((item) => item.source_path));
     setSelectedSourcePaths((currentPaths) => currentPaths.filter((path) => availableSourcePaths.has(path)));
+    setLastSelectedSourcePath((currentPath) => (currentPath && availableSourcePaths.has(currentPath) ? currentPath : null));
   }, [point.items]);
 
   function toggleSelectedItem(item: ArchiveItem) {
@@ -2884,6 +2973,53 @@ function DayDetail({
         ? currentPaths.filter((path) => path !== item.source_path)
         : [...currentPaths, item.source_path]
     );
+    setLastSelectedSourcePath(item.source_path);
+  }
+
+  function selectSourcePaths(sourcePaths: string[]) {
+    setSelectedSourcePaths((currentPaths) => [...new Set([...currentPaths, ...sourcePaths])]);
+  }
+
+  function selectFilteredItems() {
+    const paths = getUniqueSourcePaths(filteredSelectionItems);
+    setSelectedSourcePaths(paths);
+    setLastSelectedSourcePath(paths[paths.length - 1] ?? null);
+    setIsSelectionMode(true);
+  }
+
+  function selectAllDayItems() {
+    const paths = getUniqueSourcePaths(point.items);
+    setSelectedSourcePaths(paths);
+    setLastSelectedSourcePath(paths[paths.length - 1] ?? null);
+    setIsSelectionMode(true);
+  }
+
+  function clearSelectedItems() {
+    setSelectedSourcePaths([]);
+    setLastSelectedSourcePath(null);
+  }
+
+  function handleItemSelectionGesture(item: ArchiveItem, event: MouseEvent<HTMLElement>) {
+    if (!isSelectionMode && !event.ctrlKey && !event.metaKey && !event.shiftKey) return false;
+
+    event.preventDefault();
+    event.stopPropagation();
+
+    if (event.shiftKey && lastSelectedSourcePath) {
+      const startIndex = filteredSelectionItems.findIndex((candidate) => candidate.source_path === lastSelectedSourcePath);
+      const endIndex = filteredSelectionItems.findIndex((candidate) => candidate.source_path === item.source_path);
+
+      if (startIndex >= 0 && endIndex >= 0) {
+        const [fromIndex, toIndex] = startIndex <= endIndex ? [startIndex, endIndex] : [endIndex, startIndex];
+        selectSourcePaths(getUniqueSourcePaths(filteredSelectionItems.slice(fromIndex, toIndex + 1)));
+        setLastSelectedSourcePath(item.source_path);
+        return true;
+      }
+    }
+
+    toggleSelectedItem(item);
+    if (!isSelectionMode) setIsSelectionMode(true);
+    return true;
   }
 
   useEffect(() => {
@@ -3099,15 +3235,46 @@ function DayDetail({
           ))}
         </div>
         <div className="file-control-bar">
-          <span>{selectedItems.length > 0 ? `${selectedItems.length.toLocaleString()}개 선택됨` : "파일을 선택해서 일괄 제어할 수 있습니다."}</span>
-          <button type="button" onClick={() => setSelectedSourcePaths([])} disabled={selectedItems.length === 0}>
+          <span>
+            {selectedItems.length > 0
+              ? `${selectedItems.length.toLocaleString()}개 선택됨`
+              : isSelectionMode
+                ? "사진을 클릭해서 여러 개 선택할 수 있습니다."
+                : "선택 모드를 켜면 여러 기록을 한 번에 지울 수 있습니다."}
+          </span>
+          <button type="button" onClick={() => setIsSelectionMode((currentValue) => !currentValue)}>
+            {isSelectionMode ? "선택 모드 끄기" : "선택 모드"}
+          </button>
+          <button type="button" onClick={clearSelectedItems} disabled={selectedItems.length === 0}>
             선택 해제
           </button>
+          <button type="button" onClick={selectFilteredItems} disabled={filteredSelectionItems.length === 0}>
+            현재 보기 전체 선택
+          </button>
+          <button type="button" onClick={selectAllDayItems} disabled={point.items.length === 0}>
+            이 날 전체 선택
+          </button>
           <button type="button" className="danger-button" onClick={() => onRequestDelete(selectedItems)} disabled={selectedItems.length === 0}>
-            선택 삭제
+            앱에서만 삭제
           </button>
         </div>
       </div>
+
+      {(isSelectionMode || selectedItems.length > 0) ? (
+        <div className="selection-dock" role="status" aria-live="polite">
+          <strong>{selectedItems.length.toLocaleString()}개 선택됨</strong>
+          <span>{isSelectionMode ? "그냥 클릭하면 선택, Shift 클릭하면 구간 선택" : "Ctrl/Shift 클릭으로 선택 가능"}</span>
+          <button type="button" onClick={selectFilteredItems} disabled={filteredSelectionItems.length === 0}>
+            현재 보기 전체
+          </button>
+          <button type="button" onClick={clearSelectedItems} disabled={selectedItems.length === 0}>
+            해제
+          </button>
+          <button type="button" className="danger-button" onClick={() => onRequestDelete(selectedItems)} disabled={selectedItems.length === 0}>
+            앱에서만 삭제
+          </button>
+        </div>
+      ) : null}
 
       <div className="day-gallery-view">
         {filteredItems.length === 0 ? (
@@ -3130,6 +3297,7 @@ function DayDetail({
                 onAddTag={onAddTag}
                 onRemoveTag={onRemoveTag}
                 onToggleSelect={toggleSelectedItem}
+                onSelectGesture={handleItemSelectionGesture}
                 onRequestDelete={(targetItem) => onRequestDelete([targetItem])}
                 onViewChat={viewChat}
                 onViewDiary={viewDiary}
@@ -3149,12 +3317,19 @@ function DayDetail({
                     onChange={() => toggleSelectedItem(item)}
                   />
                 </label>
-                <button type="button" className="gallery-photo-tile" onClick={() => openOriginal(item)}>
-                {item.kind === "photo" ? (
-                  <PhotoDataPreview item={item} className="gallery-photo-preview" showPlaceholderLabel={false} />
-                ) : (
-                  <VideoGalleryTile item={item} />
-                )}
+                <button
+                  type="button"
+                  className="gallery-photo-tile"
+                  onClick={(event) => {
+                    if (handleItemSelectionGesture(item, event)) return;
+                    openOriginal(item);
+                  }}
+                >
+                  {item.kind === "photo" ? (
+                    <PhotoDataPreview item={item} className="gallery-photo-preview" showPlaceholderLabel={false} />
+                  ) : (
+                    <VideoGalleryTile item={item} />
+                  )}
                 </button>
                 <div className="gallery-file-actions">
                   <button
@@ -3166,7 +3341,16 @@ function DayDetail({
                   >
                     폴더
                   </button>
-                  <button type="button" className="danger-button" onClick={() => onRequestDelete([item])}>삭제</button>
+                  <button
+                    type="button"
+                    className="danger-button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onRequestDelete([item]);
+                    }}
+                  >
+                    앱에서만 삭제
+                  </button>
                 </div>
               </div>
             ))}
@@ -3248,6 +3432,13 @@ function DayDiarySection({
 }) {
   const hasMultiple = entries.length > 1;
 
+  function handleDiaryGesture(item: ArchiveItem, event: MouseEvent<HTMLElement>) {
+    if (!event.ctrlKey && !event.metaKey && !event.shiftKey) return;
+    event.preventDefault();
+    event.stopPropagation();
+    onToggleSelect(item);
+  }
+
   return (
     <section className="day-diary-section" aria-label="그날의 일기">
       <div className="day-diary-head">
@@ -3262,9 +3453,14 @@ function DayDiarySection({
         {entries.map((entry) => {
           const hasText = Boolean(entry.content?.trim());
           const pageHint = entry.page ?? entry.item.page ?? getDayNumber(entry.item.date);
+          const icon = getRecordIconSpec(entry.item);
 
           return (
-            <article className={`day-diary-entry ${selectedSourcePaths.includes(entry.item.source_path) ? "selected-record-card" : ""}`} key={entry.item.path}>
+            <article
+              className={`day-diary-entry ${selectedSourcePaths.includes(entry.item.source_path) ? "selected-record-card" : ""}`}
+              key={entry.item.path}
+              onClick={(event) => handleDiaryGesture(entry.item, event)}
+            >
               <label className="file-select-check record-select-check">
                 <input
                   type="checkbox"
@@ -3272,7 +3468,13 @@ function DayDiarySection({
                   onChange={() => onToggleSelect(entry.item)}
                 />
               </label>
-              {hasMultiple ? <strong>{getRecordTitle(entry.item)}</strong> : null}
+              <div className="record-title-line diary-title-line">
+                <RecordTypeIcon icon={icon} />
+                <div>
+                  <span className="record-kind-badge">{icon.label}</span>
+                  {hasMultiple ? <strong>{getRecordTitle(entry.item)}</strong> : null}
+                </div>
+              </div>
               <small>
                 {getRecordSubtitle(entry.item)}
                 {pageHint ? ` · PDF ${pageHint}쪽 후보` : ""}
@@ -3301,7 +3503,7 @@ function DayDiarySection({
                   폴더에서 보기
                 </button>
                 <button type="button" className="danger-button" onClick={() => onRequestDelete(entry.item)}>
-                  삭제
+                  앱에서만 삭제
                 </button>
               </div>
             </article>
@@ -3309,6 +3511,26 @@ function DayDiarySection({
         })}
       </div>
     </section>
+  );
+}
+
+function RecordTypeIcon({
+  icon,
+  className = ""
+}: {
+  icon: (typeof RECORD_ICON_REGISTRY)[RecordIconId] & { id: RecordIconId };
+  className?: string;
+}) {
+  return (
+    <span
+      className={`record-type-icon ${className}`}
+      data-icon={icon.id}
+      title={icon.label}
+      aria-label={icon.label}
+    >
+      {icon.assetPath ? <img src={icon.assetPath} alt="" aria-hidden="true" /> : null}
+      <span aria-hidden="true">{icon.glyph}</span>
+    </span>
   );
 }
 
@@ -3320,6 +3542,7 @@ function DayRecordCard({
   onAddTag,
   onRemoveTag,
   onToggleSelect,
+  onSelectGesture,
   onRequestDelete,
   onViewChat,
   onViewDiary
@@ -3331,11 +3554,13 @@ function DayRecordCard({
   onAddTag?: (item: ArchiveItem, tag: string) => void;
   onRemoveTag?: (item: ArchiveItem, tag: string) => void;
   onToggleSelect?: (item: ArchiveItem) => void;
+  onSelectGesture?: (item: ArchiveItem, event: MouseEvent<HTMLElement>) => boolean;
   onRequestDelete?: (item: ArchiveItem) => void;
   onViewChat: (item: ArchiveItem) => void;
   onViewDiary: (item: ArchiveItem) => void;
 }) {
   const [tagInput, setTagInput] = useState("");
+  const icon = getRecordIconSpec(item);
 
   function submitTag(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -3348,6 +3573,9 @@ function DayRecordCard({
       className={`record-card day-record-card ${hasVisualPreview(item) ? "" : "text-record-card"} ${
         compact ? "compact-record-card" : ""
       } ${isSelected ? "selected-record-card" : ""}`}
+      onClick={(event) => {
+        onSelectGesture?.(item, event);
+      }}
     >
       {onToggleSelect ? (
         <label className="file-select-check record-select-check">
@@ -3356,8 +3584,13 @@ function DayRecordCard({
       ) : null}
       {!compact && hasVisualPreview(item) ? <MediaPreview item={item} /> : null}
       <div className="record-body">
-        <span>{KIND_LABEL[item.kind]}</span>
-        <strong>{getRecordTitle(item)}</strong>
+        <div className="record-title-line">
+          <RecordTypeIcon icon={icon} />
+          <div>
+            <span className="record-kind-badge">{icon.label}</span>
+            <strong>{getRecordTitle(item)}</strong>
+          </div>
+        </div>
         <p>
           {getRecordSubtitle(item)} - {formatBytes(item.size)}
           {item.page ? ` - PDF ${item.page}쪽` : ""}
@@ -3376,7 +3609,7 @@ function DayRecordCard({
             </form>
           </div>
         ) : null}
-        <div className="record-actions">
+        <div className="record-actions" onClick={(event) => event.stopPropagation()}>
           {item.kind === "diary" ? (
             <button type="button" className="primary-action" onClick={() => onViewDiary(item)}>
               일기 보기
@@ -3395,7 +3628,7 @@ function DayRecordCard({
           </button>
           {onRequestDelete ? (
             <button type="button" className="danger-button" onClick={() => onRequestDelete(item)}>
-              삭제
+              앱에서만 삭제
             </button>
           ) : null}
         </div>
@@ -3461,6 +3694,7 @@ function DiaryRecordCard({
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const icon = getRecordIconSpec(item);
 
   async function loadInlineFilePreview(pageHint?: number | null) {
     const cachedUrl = previewUrlCache.get(item.source_path);
@@ -3516,8 +3750,13 @@ function DiaryRecordCard({
   return (
     <article className={`record-card day-record-card text-record-card diary-record-card ${compact ? "compact-record-card" : ""}`}>
       <div className="record-body">
-        <span>{KIND_LABEL[item.kind]}</span>
-        <strong>{getRecordTitle(item)}</strong>
+        <div className="record-title-line">
+          <RecordTypeIcon icon={icon} />
+          <div>
+            <span className="record-kind-badge">{icon.label}</span>
+            <strong>{getRecordTitle(item)}</strong>
+          </div>
+        </div>
         <p>
           {getRecordSubtitle(item)} - {formatBytes(item.size)}
           {item.page ? ` - PDF ${item.page}쪽` : ""}
@@ -4221,25 +4460,41 @@ function saveLifeEvents(events: LifeEvent[]) {
 function loadAppSettings(): AppSettings {
   try {
     const rawSettings = window.localStorage.getItem(LIFE_SETTINGS_STORAGE_KEY);
-    if (!rawSettings) return DEFAULT_SETTINGS;
+    if (!rawSettings) return { ...DEFAULT_SETTINGS, motionLevel: getPreferredMotionLevel() };
 
     const parsed = JSON.parse(rawSettings) as Partial<AppSettings>;
     return normalizeAppSettings(parsed);
   } catch {
-    return DEFAULT_SETTINGS;
+    return { ...DEFAULT_SETTINGS, motionLevel: getPreferredMotionLevel() };
   }
 }
 
 function normalizeAppSettings(settings?: Partial<AppSettings>): AppSettings {
   const diaryPatterns = settings?.diaryPatterns;
+  const legacySettings = settings as Partial<AppSettings> & { reduceMotion?: boolean };
+  const motionLevel = isMotionLevel(settings?.motionLevel)
+    ? settings.motionLevel
+    : legacySettings?.reduceMotion
+      ? "reduced"
+      : getPreferredMotionLevel();
 
   return {
     ...DEFAULT_SETTINGS,
     ...(settings ?? {}),
+    motionLevel,
     diaryPatterns: Array.isArray(diaryPatterns) && diaryPatterns.length > 0
       ? diaryPatterns
       : DEFAULT_DIARY_PATTERNS
   };
+}
+
+function isMotionLevel(value: unknown): value is MotionLevel {
+  return value === "full" || value === "reduced" || value === "off";
+}
+
+function getPreferredMotionLevel(): MotionLevel {
+  if (typeof window === "undefined" || !window.matchMedia) return DEFAULT_SETTINGS.motionLevel;
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "reduced" : DEFAULT_SETTINGS.motionLevel;
 }
 
 function sanitizeSettingsForBackup(settings: AppSettings): AppSettings {
@@ -4981,17 +5236,46 @@ function isTimelineDisplayPositionVisible(position: number) {
 }
 
 function getLifeMapStarTop(index: number, point: TimelinePoint) {
-  if (point.isBirth) return 50;
-
-  const wave = Math.sin(index * 0.72) * 18;
-  const drift = Math.cos(index * 0.31) * 7;
-  const heatPull = point.heatLevel === "peak" ? -5 : point.heatLevel === "high" ? 4 : 0;
-
-  return Math.max(18, Math.min(82, 50 + wave + drift + heatPull));
+  return 50;
 }
 
-function getLifeMapEventTop(index: number) {
-  return index % 2 === 0 ? 23 : 77;
+function getLifeMapDustOffsets(heatLevel: TimelineHeatLevel) {
+  if (heatLevel === "empty" || heatLevel === "low") return [];
+
+  const medium = [
+    { x: -14, y: -12, size: 3 },
+    { x: 16, y: 10, size: 2 }
+  ];
+  const high = [
+    ...medium,
+    { x: -24, y: 14, size: 2 },
+    { x: 26, y: -15, size: 3 }
+  ];
+  const peak = [
+    ...high,
+    { x: -38, y: -24, size: 3 },
+    { x: 42, y: 22, size: 2 },
+    { x: 4, y: -34, size: 2 }
+  ];
+
+  if (heatLevel === "peak") return peak;
+  if (heatLevel === "high") return high;
+  return medium;
+}
+
+function getLifeMapEventSide(index: number) {
+  return index % 2 === 0 ? "up" : "down";
+}
+
+function getLifeMapEventLength(index: number) {
+  const lengths = [48, 38, 56, 44, 34, 52];
+  return lengths[index % lengths.length];
+}
+
+function formatEventDateShort(date: string) {
+  if (!isFullDate(date)) return date;
+  const [, month, day] = date.split("-");
+  return `${Number(month)}월 ${Number(day)}일`;
 }
 
 function getLifeMapEventPosition(points: TimelinePoint[], date: string) {
@@ -5129,6 +5413,39 @@ function getRecordTitle(item: ArchiveItem) {
   if (item.kind === "unknown") return "미확인 기록";
 
   return item.name;
+}
+
+function getRecordIconSpec(item: ArchiveItem) {
+  const id = getRecordIconId(item);
+  return {
+    id,
+    ...RECORD_ICON_REGISTRY[id]
+  };
+}
+
+function getRecordIconId(item: ArchiveItem): RecordIconId {
+  const extension = getFileExtensionKey(item);
+
+  if (item.kind === "chat") {
+    return isKakaoTalkRecord(item) ? "kakao" : "discord";
+  }
+
+  if (item.kind === "diary") {
+    return extension === "pdf" || item.source_path.toLowerCase().includes(".pdf") ? "pdf" : "diary";
+  }
+
+  if (item.kind === "text") {
+    return extension === "html" || extension === "htm" || extension === "url" ? "web" : "text";
+  }
+
+  if (item.kind === "other") {
+    if (extension === "pdf") return "pdf";
+    if (extension === "html" || extension === "htm" || extension === "url") return "web";
+    return "other";
+  }
+
+  if (item.kind === "unknown") return "unknown";
+  return item.kind;
 }
 
 function getRecordSubtitle(item: ArchiveItem) {
