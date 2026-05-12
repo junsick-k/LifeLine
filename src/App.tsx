@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import L, { type LayerGroup, type Map as LeafletMap } from "leaflet";
+import L, { type LayerGroup, type Map as LeafletMap, type TileLayer } from "leaflet";
 import "leaflet/dist/leaflet.css";
 
 type ArchiveKind = "photo" | "video" | "diary" | "chat" | "text" | "music" | "calendar" | "location" | "other" | "unknown";
@@ -161,12 +161,35 @@ type ImportGuide = {
   note?: string;
 };
 
+type MapTileStyle = "dark" | "light";
+
 const previewUrlCache = new Map<string, string>();
 const PREVIEW_URL_CACHE_LIMIT = 160;
 const SOUND_PATHS = {
   introLineUnfurl: "/sounds/intro_line_unfurl.mp3",
   timelineClick: "/sounds/timeline_click.mp3"
 } as const;
+const MAP_TILE_STYLES: Record<
+  MapTileStyle,
+  {
+    label: string;
+    url: string;
+    attribution: string;
+  }
+> = {
+  dark: {
+    label: "다크 지도",
+    url: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
+    attribution:
+      '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
+  },
+  light: {
+    label: "라이트 지도",
+    url: "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",
+    attribution:
+      '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
+  }
+};
 
 type TimelinePoint = {
   id: string;
@@ -4270,9 +4293,12 @@ function DayLocationMapModal({
   const [showRoute, setShowRoute] = useState(true);
   const [showPhotos, setShowPhotos] = useState(true);
   const [showPlaces, setShowPlaces] = useState(true);
+  const [tileStyle, setTileStyle] = useState<MapTileStyle>("dark");
   const [photoPreviews, setPhotoPreviews] = useState<Record<string, string>>({});
   const mapElementRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<LeafletMap | null>(null);
+  const tileLayerRef = useRef<TileLayer | null>(null);
+  const activeTileStyleRef = useRef<MapTileStyle | null>(null);
   const layerRef = useRef<LayerGroup | null>(null);
 
   useEffect(() => {
@@ -4304,10 +4330,17 @@ function DayLocationMapModal({
         zoomControl: true,
         attributionControl: true
       });
-      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-        maxZoom: 19,
-        attribution: "&copy; OpenStreetMap"
+    }
+
+    if (activeTileStyleRef.current !== tileStyle) {
+      const tileConfig = MAP_TILE_STYLES[tileStyle];
+      tileLayerRef.current?.remove();
+      tileLayerRef.current = L.tileLayer(tileConfig.url, {
+        maxZoom: 20,
+        subdomains: ["a", "b", "c", "d"],
+        attribution: tileConfig.attribution
       }).addTo(mapRef.current);
+      activeTileStyleRef.current = tileStyle;
     }
 
     layerRef.current?.remove();
@@ -4320,10 +4353,18 @@ function DayLocationMapModal({
 
     if (showRoute && timelineCoords.length >= 2) {
       L.polyline(timelineCoords, {
-        color: "#e4b363",
+        color: tileStyle === "dark" ? "#f2c86f" : "#4f8d85",
+        weight: 8,
+        opacity: tileStyle === "dark" ? 0.16 : 0.12,
+        lineCap: "round",
+        lineJoin: "round"
+      }).addTo(layer);
+      L.polyline(timelineCoords, {
+        color: tileStyle === "dark" ? "#f6d27c" : "#266f6b",
         weight: 3,
-        opacity: 0.76,
-        lineCap: "round"
+        opacity: tileStyle === "dark" ? 0.88 : 0.76,
+        lineCap: "round",
+        lineJoin: "round"
       }).addTo(layer);
     }
 
@@ -4382,19 +4423,25 @@ function DayLocationMapModal({
     }
 
     window.setTimeout(() => mapRef.current?.invalidateSize(), 80);
-  }, [data, mapView.error, mapView.isLoading, photoPreviews, showPhotos, showPlaces, showRoute]);
+  }, [data, mapView.error, mapView.isLoading, photoPreviews, showPhotos, showPlaces, showRoute, tileStyle]);
 
   useEffect(() => {
     return () => {
       mapRef.current?.remove();
       mapRef.current = null;
+      tileLayerRef.current = null;
+      activeTileStyleRef.current = null;
       layerRef.current = null;
     };
   }, []);
 
   return createPortal(
     <div className="location-map-backdrop" onPointerDown={onClose}>
-      <section className="location-map-modal" onPointerDown={(event) => event.stopPropagation()}>
+      <section
+        className="location-map-modal"
+        data-map-style={tileStyle}
+        onPointerDown={(event) => event.stopPropagation()}
+      >
         <div className="location-map-head">
           <div>
             <p className="kicker">MAP TRACE</p>
@@ -4422,6 +4469,20 @@ function DayLocationMapModal({
             </div>
 
             <div className="location-map-options">
+              <div className="map-style-switch" aria-label="지도 스타일">
+                {(Object.entries(MAP_TILE_STYLES) as [MapTileStyle, (typeof MAP_TILE_STYLES)[MapTileStyle]][]).map(
+                  ([styleId, style]) => (
+                    <button
+                      key={styleId}
+                      type="button"
+                      data-active={tileStyle === styleId ? "true" : "false"}
+                      onClick={() => setTileStyle(styleId)}
+                    >
+                      {style.label}
+                    </button>
+                  )
+                )}
+              </div>
               <label>
                 <input type="checkbox" checked={showRoute} onChange={(event) => setShowRoute(event.target.checked)} />
                 이동 경로
