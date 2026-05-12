@@ -1291,6 +1291,10 @@ fn looks_like_google_timeline_json(text: &str) -> bool {
         return false;
     };
 
+    if value.as_array().is_some() {
+        return value_contains_timeline_shape(&value);
+    }
+
     value
         .get("locations")
         .and_then(|value| value.as_array())
@@ -1307,6 +1311,22 @@ fn looks_like_google_timeline_json(text: &str) -> bool {
             .get("timelinePath")
             .and_then(|value| value.as_array())
             .is_some()
+        || value_contains_timeline_shape(&value)
+}
+
+fn value_contains_timeline_shape(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Object(map) => {
+            (map.contains_key("startTime")
+                && (map.contains_key("visit") || map.contains_key("activity")))
+                || object_coordinates(map).next().is_some()
+                || map.values().any(value_contains_timeline_shape)
+        }
+        serde_json::Value::Array(values) => {
+            values.iter().take(24).any(value_contains_timeline_shape)
+        }
+        _ => false,
+    }
 }
 
 fn extract_google_timeline_points(text: &str) -> Vec<TimelinePointDraft> {
@@ -1332,7 +1352,7 @@ fn collect_timeline_points_from_value(
             let current_label = object_label(map).or(inherited_label);
             let current_activity = object_activity_type(map).or(inherited_activity);
 
-            if let Some((latitude, longitude)) = object_coordinate(map) {
+            for (latitude, longitude) in object_coordinates(map) {
                 if let Some((date, time)) = current_time
                     .as_deref()
                     .and_then(parse_google_time_to_date_time)
@@ -1373,15 +1393,35 @@ fn collect_timeline_points_from_value(
     }
 }
 
-fn object_coordinate(map: &serde_json::Map<String, serde_json::Value>) -> Option<(f64, f64)> {
-    let latitude = number_field(map, &["latitude", "lat"]).or_else(|| {
-        number_field(map, &["latitudeE7", "latE7"]).map(|value| value / 10_000_000.0)
-    })?;
-    let longitude = number_field(map, &["longitude", "lng", "lon"]).or_else(|| {
-        number_field(map, &["longitudeE7", "lngE7", "lonE7"]).map(|value| value / 10_000_000.0)
-    })?;
+fn object_coordinates(
+    map: &serde_json::Map<String, serde_json::Value>,
+) -> impl Iterator<Item = (f64, f64)> {
+    let mut coordinates = Vec::new();
 
-    valid_coordinate(latitude, longitude).then_some((latitude, longitude))
+    if let (Some(latitude), Some(longitude)) = (
+        number_field(map, &["latitude", "lat"]).or_else(|| {
+            number_field(map, &["latitudeE7", "latE7"]).map(|value| value / 10_000_000.0)
+        }),
+        number_field(map, &["longitude", "lng", "lon"]).or_else(|| {
+            number_field(map, &["longitudeE7", "lngE7", "lonE7"]).map(|value| value / 10_000_000.0)
+        }),
+    ) {
+        if valid_coordinate(latitude, longitude) {
+            coordinates.push((latitude, longitude));
+        }
+    }
+
+    for key in ["placeLocation", "start", "end", "location", "point"] {
+        if let Some(coordinate) = map
+            .get(key)
+            .and_then(|value| value.as_str())
+            .and_then(parse_geo_coordinate)
+        {
+            coordinates.push(coordinate);
+        }
+    }
+
+    coordinates.into_iter()
 }
 
 fn number_field(map: &serde_json::Map<String, serde_json::Value>, keys: &[&str]) -> Option<f64> {
@@ -1437,18 +1477,35 @@ fn object_label(map: &serde_json::Map<String, serde_json::Value>) -> Option<Stri
 fn object_activity_type(map: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
     for key in ["activityType", "type"] {
         if let Some(value) = map.get(key).and_then(value_to_string) {
-            if matches!(
-                value.as_str(),
-                "WALKING" | "IN_VEHICLE" | "CYCLING" | "TRANSIT" | "RUNNING" | "FLYING" | "UNKNOWN"
-            ) {
-                return Some(value);
-            }
+            return Some(normalize_activity_type(&value));
         }
     }
 
     map.get("activity")
         .and_then(|value| value.as_object())
         .and_then(object_activity_type)
+        .or_else(|| {
+            map.get("topCandidate")
+                .and_then(|value| value.as_object())
+                .and_then(object_activity_type)
+        })
+}
+
+fn parse_geo_coordinate(value: &str) -> Option<(f64, f64)> {
+    let coordinate = value.trim().strip_prefix("geo:").unwrap_or(value.trim());
+    let (latitude, longitude) = coordinate.split_once(',')?;
+    let latitude = latitude.trim().parse::<f64>().ok()?;
+    let longitude = longitude.trim().parse::<f64>().ok()?;
+
+    valid_coordinate(latitude, longitude).then_some((latitude, longitude))
+}
+
+fn normalize_activity_type(value: &str) -> String {
+    value
+        .trim()
+        .replace(' ', "_")
+        .replace('-', "_")
+        .to_uppercase()
 }
 
 fn value_to_string(value: &serde_json::Value) -> Option<String> {
@@ -5094,10 +5151,11 @@ mod tests {
         collect_supported_files, dedupe_chat_items, dedupe_exact_archive_records,
         extract_chat_date_counts, extract_chat_messages_for_date, extract_date_from_korean_title,
         extract_date_from_name, extract_day_from_line, extract_exif_date_from_tiff,
-        extract_month_from_name, extract_plain_text_chat_messages, extract_quicktime_creation_date,
-        find_file_named_under_dir, get_diary_day_content_sync, normalize_diary_patterns,
-        process_archive_file, quicktime_seconds_to_date, scan_files_sync,
-        search_archive_items_sync, should_ignore_file, split_monthly_diary_text, ArchiveItem,
+        extract_google_timeline_points, extract_month_from_name, extract_plain_text_chat_messages,
+        extract_quicktime_creation_date, find_file_named_under_dir, get_diary_day_content_sync,
+        looks_like_google_timeline_json, normalize_diary_patterns, process_archive_file,
+        quicktime_seconds_to_date, scan_files_sync, search_archive_items_sync, should_ignore_file,
+        split_monthly_diary_text, ArchiveItem,
     };
     use std::collections::BTreeMap;
 
@@ -5366,6 +5424,46 @@ other day
             .as_deref()
             .unwrap_or_default()
             .contains("09:30 - 10:30"));
+    }
+
+    #[test]
+    fn extracts_google_timeline_geo_uri_array_export() {
+        let text = r#"
+[
+  {
+    "endTime" : "2017-09-21T11:31:41.939+09:00",
+    "startTime" : "2017-09-21T00:34:16.112+09:00",
+    "visit" : {
+      "topCandidate" : {
+        "semanticType" : "Unknown",
+        "placeID" : "ChIJgVl6Yr9CezUR-d7o1Q_Yy60",
+        "placeLocation" : "geo:37.283750,126.975626"
+      }
+    }
+  },
+  {
+    "endTime" : "2017-09-21T12:37:14.933+09:00",
+    "startTime" : "2017-09-21T11:31:41.939+09:00",
+    "activity" : {
+      "end" : "geo:37.554713,126.970788",
+      "topCandidate" : {
+        "type" : "in subway",
+        "probability" : "0.000000"
+      },
+      "distanceMeters" : "169650.000000",
+      "start" : "geo:37.282224,126.975588"
+    }
+  }
+]
+        "#;
+        let points = extract_google_timeline_points(text);
+
+        assert!(looks_like_google_timeline_json(text));
+        assert_eq!(points.len(), 3);
+        assert_eq!(points[0].date, "2017-09-21");
+        assert_eq!(points[0].time.as_deref(), Some("00:34"));
+        assert_eq!(points[0].latitude, 37.283750);
+        assert_eq!(points[1].activity_type.as_deref(), Some("IN_SUBWAY"));
     }
 
     #[test]
