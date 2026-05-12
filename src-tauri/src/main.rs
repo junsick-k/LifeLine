@@ -1,7 +1,7 @@
 use base64::Engine;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
-use std::collections::{hash_map::DefaultHasher, BTreeMap};
+use std::collections::{hash_map::DefaultHasher, BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
 use std::hash::{Hash, Hasher};
@@ -723,9 +723,19 @@ fn get_day_location_map_sync(
     let mut photo_points = Vec::new();
     let mut warnings = Vec::new();
 
-    for item in items.iter().filter(|item| item.date == date) {
+    let mut seen_location_sources = BTreeSet::new();
+    let mut has_location_source = false;
+
+    for item in &items {
         if item.kind == "location" {
-            match fs::read_to_string(strip_record_fragment(&item.source_path)) {
+            let source_path = strip_record_fragment(&item.source_path);
+            let source_key = normalize_path_key(source_path);
+            if !seen_location_sources.insert(source_key) {
+                continue;
+            }
+
+            has_location_source = true;
+            match fs::read_to_string(source_path) {
                 Ok(text) => {
                     timeline_points.extend(
                         extract_google_timeline_points(&text)
@@ -745,7 +755,7 @@ fn get_day_location_map_sync(
             }
         }
 
-        if item.kind == "photo" {
+        if item.kind == "photo" && item.date == date {
             match extract_photo_gps(Path::new(strip_record_fragment(&item.source_path))) {
                 Some(gps) => photo_points.push(MapPhotoPoint {
                     latitude: gps.latitude,
@@ -788,8 +798,15 @@ fn get_day_location_map_sync(
     let distance_km =
         (timeline_points.len() >= 2).then(|| approximate_distance_km(&timeline_points));
 
-    if !items.iter().any(|item| item.kind == "location") {
+    if !has_location_source {
         warnings.push("이 날짜에 Google Timeline 기록은 없습니다.".to_string());
+    }
+
+    if has_location_source && timeline_points.len() < 2 {
+        warnings.push(
+            "이 날짜에서 연결할 Timeline 좌표가 2개 미만이라 이동 선을 그릴 수 없습니다."
+                .to_string(),
+        );
     }
 
     if items.iter().any(|item| item.kind == "photo") && photo_points.is_empty() {
@@ -5152,10 +5169,10 @@ mod tests {
         extract_chat_date_counts, extract_chat_messages_for_date, extract_date_from_korean_title,
         extract_date_from_name, extract_day_from_line, extract_exif_date_from_tiff,
         extract_google_timeline_points, extract_month_from_name, extract_plain_text_chat_messages,
-        extract_quicktime_creation_date, find_file_named_under_dir, get_diary_day_content_sync,
-        looks_like_google_timeline_json, normalize_diary_patterns, process_archive_file,
-        quicktime_seconds_to_date, scan_files_sync, search_archive_items_sync, should_ignore_file,
-        split_monthly_diary_text, ArchiveItem,
+        extract_quicktime_creation_date, find_file_named_under_dir, get_day_location_map_sync,
+        get_diary_day_content_sync, looks_like_google_timeline_json, normalize_diary_patterns,
+        process_archive_file, quicktime_seconds_to_date, scan_files_sync,
+        search_archive_items_sync, should_ignore_file, split_monthly_diary_text, ArchiveItem,
     };
     use std::collections::BTreeMap;
 
@@ -5464,6 +5481,88 @@ other day
         assert_eq!(points[0].time.as_deref(), Some("00:34"));
         assert_eq!(points[0].latitude, 37.283750);
         assert_eq!(points[1].activity_type.as_deref(), Some("IN_SUBWAY"));
+    }
+
+    #[test]
+    fn scans_google_timeline_geo_uri_array_as_location_records() {
+        let temp_path = std::env::temp_dir().join("lifeline_google_timeline_geo_array.json");
+        std::fs::write(&temp_path, google_geo_uri_array_sample()).unwrap();
+
+        let items = process_archive_file(
+            &temp_path,
+            &BTreeMap::new(),
+            &normalize_diary_patterns(None),
+        )
+        .unwrap();
+        let _ = std::fs::remove_file(&temp_path);
+
+        assert!(items.iter().any(|item| item.kind == "location"));
+        assert!(items.iter().any(|item| item.date == "2017-09-21"));
+        assert!(items.iter().any(|item| item.date == "2017-09-23"));
+    }
+
+    #[test]
+    fn location_map_reads_registered_timeline_source_for_requested_date() {
+        let temp_path = std::env::temp_dir().join("lifeline_google_timeline_map_lookup.json");
+        std::fs::write(&temp_path, google_geo_uri_array_sample()).unwrap();
+        let source_path = temp_path.to_string_lossy().to_string();
+        let item = ArchiveItem {
+            name: "2017-09-23 Google Timeline".to_string(),
+            path: format!("{source_path}#location-2017-09-23"),
+            source_path: source_path.clone(),
+            kind: "location".to_string(),
+            date: "2017-09-23".to_string(),
+            size: 1,
+            modified_ms: 1,
+            page: None,
+            excerpt: None,
+        };
+
+        let map_data = get_day_location_map_sync("2017-09-21".to_string(), vec![item]).unwrap();
+        let _ = std::fs::remove_file(&temp_path);
+
+        assert_eq!(map_data.summary.timeline_point_count, 3);
+        assert!(map_data.summary.distance_km.is_some());
+    }
+
+    fn google_geo_uri_array_sample() -> &'static str {
+        r#"
+[
+  {
+    "endTime" : "2017-09-21T11:31:41.939+09:00",
+    "startTime" : "2017-09-21T00:34:16.112+09:00",
+    "visit" : {
+      "topCandidate" : {
+        "semanticType" : "Unknown",
+        "placeID" : "ChIJgVl6Yr9CezUR-d7o1Q_Yy60",
+        "placeLocation" : "geo:37.283750,126.975626"
+      }
+    }
+  },
+  {
+    "endTime" : "2017-09-21T12:37:14.933+09:00",
+    "startTime" : "2017-09-21T11:31:41.939+09:00",
+    "activity" : {
+      "end" : "geo:37.554713,126.970788",
+      "topCandidate" : {
+        "type" : "in subway",
+        "probability" : "0.000000"
+      },
+      "distanceMeters" : "169650.000000",
+      "start" : "geo:37.282224,126.975588"
+    }
+  },
+  {
+    "endTime" : "2017-09-23T21:15:04.907+09:00",
+    "startTime" : "2017-09-23T19:34:35.382+09:00",
+    "visit" : {
+      "topCandidate" : {
+        "placeLocation" : "geo:37.282652,126.970078"
+      }
+    }
+  }
+]
+        "#
     }
 
     #[test]

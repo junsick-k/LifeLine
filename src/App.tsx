@@ -1723,6 +1723,7 @@ function App() {
         {selectedPoint ? (
           <DayDetail
             point={selectedPoint}
+            allItems={items}
             events={getEventsForPoint(selectedPoint, lifeEvents)}
             recordTags={recordTags}
             onBack={goBack}
@@ -2944,6 +2945,7 @@ function EventPanel({
 
 function DayDetail({
   point,
+  allItems,
   events,
   recordTags,
   onBack,
@@ -2955,6 +2957,7 @@ function DayDetail({
   onRequestDelete
 }: {
   point: TimelinePoint;
+  allItems: ArchiveItem[];
   events: LifeEvent[];
   recordTags: RecordTagMap;
   onBack: () => void;
@@ -3002,6 +3005,18 @@ function DayDetail({
     () => point.items.filter((item) => item.kind === "diary"),
     [point.items]
   );
+  const locationSourceItems = useMemo(
+    () => getUniqueSourceItems(allItems.filter((item) => item.kind === "location")),
+    [allItems]
+  );
+  const mapRequestItems = useMemo(
+    () => mergeMapRequestItems(point.items, locationSourceItems),
+    [locationSourceItems, point.items]
+  );
+  const hasLocationRecordForDate = useMemo(
+    () => allItems.some((item) => item.kind === "location" && item.date === point.id),
+    [allItems, point.id]
+  );
 
   const galleryDocumentItems = useMemo(
     () => filteredItems.filter((item) => item.kind !== "photo" && item.kind !== "video" && item.kind !== "diary"),
@@ -3016,8 +3031,8 @@ function DayDetail({
     () =>
       !point.isUnknown &&
       isFullDate(point.id) &&
-      point.items.some((item) => item.kind === "location" || item.kind === "photo"),
-    [point.id, point.isUnknown, point.items]
+      (hasLocationRecordForDate || point.items.some((item) => item.kind === "photo")),
+    [hasLocationRecordForDate, point.id, point.isUnknown, point.items]
   );
 
   const tabs = useMemo(() => {
@@ -3216,7 +3231,7 @@ function DayDetail({
     try {
       const data = await invoke<DayLocationMapData>("get_day_location_map", {
         date: point.id,
-        items: point.items
+        items: mapRequestItems
       });
 
       setMapView({ data, isLoading: false, error: null });
@@ -4661,6 +4676,20 @@ function getUniqueSourceItems(items: ArchiveItem[]) {
 
 function getUniqueSourcePaths(items: ArchiveItem[]) {
   return [...new Set(items.map((item) => item.source_path).filter(Boolean))];
+}
+
+function mergeMapRequestItems(dayItems: ArchiveItem[], locationSourceItems: ArchiveItem[]) {
+  const merged = new Map<string, ArchiveItem>();
+
+  [...dayItems, ...locationSourceItems].forEach((item) => {
+    const key =
+      item.kind === "location" ? `location::${normalizeArchivePath(item.source_path || item.path)}` : item.path;
+    if (!merged.has(key)) {
+      merged.set(key, item);
+    }
+  });
+
+  return [...merged.values()];
 }
 
 function getDuplicateGroups(items: ArchiveItem[]): DuplicateGroup[] {
