@@ -3,8 +3,10 @@ import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import L, { type LayerGroup, type Map as LeafletMap } from "leaflet";
+import "leaflet/dist/leaflet.css";
 
-type ArchiveKind = "photo" | "video" | "diary" | "chat" | "text" | "music" | "calendar" | "other" | "unknown";
+type ArchiveKind = "photo" | "video" | "diary" | "chat" | "text" | "music" | "calendar" | "location" | "other" | "unknown";
 type TimelineMode = "year" | "month" | "day";
 type TimelineView = "line" | "calendar";
 type LifeViewMode = "travel" | "map";
@@ -19,6 +21,7 @@ type RecordIconId =
   | "diary"
   | "text"
   | "calendar"
+  | "location"
   | "kakao"
   | "discord"
   | "web"
@@ -62,6 +65,43 @@ type ArchiveSearchHit = {
   source_path: string;
   matched_in: string;
   snippet: string;
+};
+
+type MapTimelinePoint = {
+  latitude: number;
+  longitude: number;
+  time: string | null;
+  label: string | null;
+  activity_type: string | null;
+  source: "timeline";
+};
+
+type MapPhotoPoint = {
+  latitude: number;
+  longitude: number;
+  altitude: number | null;
+  taken_at: string | null;
+  file_name: string;
+  source_path: string;
+  item_path: string;
+  source: "photo";
+};
+
+type DayLocationSummary = {
+  timeline_point_count: number;
+  place_count: number;
+  photo_gps_count: number;
+  first_time: string | null;
+  last_time: string | null;
+  distance_km: number | null;
+};
+
+type DayLocationMapData = {
+  date: string;
+  timeline_points: MapTimelinePoint[];
+  photo_points: MapPhotoPoint[];
+  summary: DayLocationSummary;
+  warnings: string[];
 };
 
 type ArchiveSearchDateGroup = {
@@ -253,6 +293,13 @@ const SUPPORTED_FILE_FORMATS: SupportedFileFormat[] = [
     forcedKind: "music"
   },
   {
+    id: "google-timeline",
+    title: "Google Timeline",
+    description: "Google Timeline JSON 위치 기록을 날짜별 이동 기록으로 추가합니다.",
+    extensions: ["json"],
+    forcedKind: "location"
+  },
+  {
     id: "pdf-diary",
     title: "PDF 형식의 일기",
     description: "월별/일별 PDF 일기를 일기 기록으로 추가하고, 가능하면 날짜별로 나눕니다.",
@@ -334,6 +381,18 @@ const IMPORT_GUIDES: Record<string, ImportGuide> = {
     ],
     format: "지원 형식: MP3, WAV, FLAC, M4A, AAC, OGG"
   },
+  "google-timeline": {
+    title: "Google Timeline 가져오는 법",
+    summary: "Google에서 내보낸 Timeline JSON을 날짜별 위치 기록으로 불러옵니다.",
+    steps: [
+      "Google Takeout에서 위치 기록 또는 Timeline 데이터를 내보냅니다.",
+      "내보낸 압축 파일 안에서 Timeline 또는 Location History 관련 JSON 파일을 찾습니다.",
+      "LifeLine 설정의 지원 형식에서 Google Timeline 파일 추가를 눌러 JSON을 선택합니다.",
+      "날짜 상세 화면에서 지도 보기를 누르면 이동 좌표와 사진 GPS가 함께 표시됩니다."
+    ],
+    format: "지원 형식: Google Timeline JSON",
+    note: "좌표는 로컬에서만 읽고, 외부 위치 API에는 보내지 않습니다. 지도 타일만 OpenStreetMap에서 로드합니다."
+  },
   "pdf-diary": {
     title: "PDF 형식의 일기 가져오는 법",
     summary: "월별 또는 일별 PDF 일기를 날짜별 일기 기록으로 나눠 넣습니다.",
@@ -402,6 +461,7 @@ const KIND_LABEL: Record<ArchiveKind, string> = {
   text: "텍스트",
   music: "음악",
   calendar: "일정",
+  location: "위치",
   other: "기타",
   unknown: "미확인"
 };
@@ -421,6 +481,7 @@ const RECORD_ICON_REGISTRY: Record<
   diary: { label: "일기", glyph: "✎" },
   text: { label: "문서", glyph: "T" },
   calendar: { label: "일정", glyph: "◇" },
+  location: { label: "위치", glyph: "⌖" },
   kakao: { label: "카카오톡", glyph: "K", assetPath: "/icons/Kakaotalk.ico" },
   discord: { label: "Discord", glyph: "D", assetPath: "/icons/Discord.ico" },
   web: { label: "웹 기록", glyph: "◎" },
@@ -2210,6 +2271,7 @@ function UnknownFileClassifier({
           <option value="text">텍스트</option>
           <option value="music">음악</option>
           <option value="calendar">일정</option>
+          <option value="location">위치</option>
           <option value="other">기타</option>
         </select>
       </label>
@@ -2407,6 +2469,7 @@ function FilterPanel({
                 <option value="text">텍스트</option>
                 <option value="music">음악</option>
                 <option value="calendar">일정</option>
+                <option value="location">위치</option>
                 <option value="other">기타</option>
                 <option value="unknown">미확인</option>
               </select>
@@ -2923,6 +2986,11 @@ function DayDetail({
     isLoading: boolean;
     error: string | null;
   } | null>(null);
+  const [mapView, setMapView] = useState<{
+    data: DayLocationMapData | null;
+    isLoading: boolean;
+    error: string | null;
+  } | null>(null);
   const [inlineDiaryEntries, setInlineDiaryEntries] = useState<InlineDiaryEntry[]>([]);
 
   const filteredItems = useMemo(() => {
@@ -2943,6 +3011,13 @@ function DayDetail({
   const galleryMediaItems = useMemo(
     () => filteredItems.filter((item) => item.kind === "photo" || item.kind === "video"),
     [filteredItems]
+  );
+  const canOpenLocationMap = useMemo(
+    () =>
+      !point.isUnknown &&
+      isFullDate(point.id) &&
+      point.items.some((item) => item.kind === "location" || item.kind === "photo"),
+    [point.id, point.isUnknown, point.items]
   );
 
   const tabs = useMemo(() => {
@@ -3133,6 +3208,27 @@ function DayDetail({
     }
   }
 
+  async function openLocationMap() {
+    if (!isFullDate(point.id)) return;
+
+    setMapView({ data: null, isLoading: true, error: null });
+
+    try {
+      const data = await invoke<DayLocationMapData>("get_day_location_map", {
+        date: point.id,
+        items: point.items
+      });
+
+      setMapView({ data, isLoading: false, error: null });
+    } catch (error) {
+      setMapView({
+        data: null,
+        isLoading: false,
+        error: error instanceof Error ? error.message : String(error)
+      });
+    }
+  }
+
   function submitLifeEvent(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const title = eventTitle.trim();
@@ -3171,6 +3267,18 @@ function DayDetail({
           ))}
         </div>
       </div>
+
+      {canOpenLocationMap ? (
+        <div className="location-map-entry">
+          <div>
+            <strong>이 날의 이동 지도</strong>
+            <p>Google Timeline 좌표와 사진 GPS가 있으면 같은 지도 위에 겹쳐 보여줍니다.</p>
+          </div>
+          <button type="button" onClick={openLocationMap}>
+            지도 보기
+          </button>
+        </div>
+      ) : null}
 
       {!point.isUnknown && isFullDate(point.id) ? (
         <section className="life-event-panel">
@@ -3363,6 +3471,9 @@ function DayDetail({
       ) : null}
       {diaryView ? (
         <DiaryDayPanel diaryView={diaryView} onClose={() => setDiaryView(null)} />
+      ) : null}
+      {mapView ? (
+        <DayLocationMapModal date={point.id} mapView={mapView} onClose={() => setMapView(null)} />
       ) : null}
     </section>
   );
@@ -4123,6 +4234,210 @@ function DiaryDayPanel({
         </div>
       ) : null}
     </aside>,
+    document.body
+  );
+}
+
+function DayLocationMapModal({
+  date,
+  mapView,
+  onClose
+}: {
+  date: string;
+  mapView: {
+    data: DayLocationMapData | null;
+    isLoading: boolean;
+    error: string | null;
+  };
+  onClose: () => void;
+}) {
+  const data = mapView.data;
+  const [showRoute, setShowRoute] = useState(true);
+  const [showPhotos, setShowPhotos] = useState(true);
+  const [showPlaces, setShowPlaces] = useState(true);
+  const [photoPreviews, setPhotoPreviews] = useState<Record<string, string>>({});
+  const mapElementRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<LeafletMap | null>(null);
+  const layerRef = useRef<LayerGroup | null>(null);
+
+  useEffect(() => {
+    if (!data || mapView.isLoading || mapView.error) return;
+
+    let isAlive = true;
+    data.photo_points.slice(0, 48).forEach((photo) => {
+      if (photoPreviews[photo.source_path]) return;
+      invoke<string>("get_image_data_url", { path: photo.source_path })
+        .then((url) => {
+          if (!isAlive) return;
+          setPhotoPreviews((current) => ({ ...current, [photo.source_path]: url }));
+        })
+        .catch(() => {
+          // GPS가 있는 사진이어도 썸네일을 못 만들 수 있으니 지도 자체는 유지합니다.
+        });
+    });
+
+    return () => {
+      isAlive = false;
+    };
+  }, [data, mapView.error, mapView.isLoading, photoPreviews]);
+
+  useEffect(() => {
+    if (!data || mapView.isLoading || mapView.error || !mapElementRef.current) return;
+
+    if (!mapRef.current) {
+      mapRef.current = L.map(mapElementRef.current, {
+        zoomControl: true,
+        attributionControl: true
+      });
+      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 19,
+        attribution: "&copy; OpenStreetMap"
+      }).addTo(mapRef.current);
+    }
+
+    layerRef.current?.remove();
+    const layer = L.layerGroup().addTo(mapRef.current);
+    layerRef.current = layer;
+
+    const bounds: L.LatLngExpression[] = [];
+    const timelineCoords = data.timeline_points.map((point) => [point.latitude, point.longitude] as L.LatLngExpression);
+    bounds.push(...timelineCoords);
+
+    if (showRoute && timelineCoords.length >= 2) {
+      L.polyline(timelineCoords, {
+        color: "#e4b363",
+        weight: 3,
+        opacity: 0.76,
+        lineCap: "round"
+      }).addTo(layer);
+    }
+
+    if (showPlaces) {
+      data.timeline_points.forEach((point, index) => {
+        const isStart = index === 0;
+        const isEnd = index === data.timeline_points.length - 1;
+        const marker = L.marker([point.latitude, point.longitude], {
+          icon: L.divIcon({
+            className: `lifeline-map-pin ${isStart ? "start" : ""} ${isEnd ? "end" : ""}`,
+            html: `<span>${isStart ? "S" : isEnd ? "E" : "•"}</span>`,
+            iconSize: [24, 24],
+            iconAnchor: [12, 12]
+          })
+        });
+        marker
+          .bindPopup(
+            `<strong>${escapeHtml(point.label || (isStart ? "출발점" : isEnd ? "도착점" : "이동 위치"))}</strong><br/>` +
+              `${point.time ? `${escapeHtml(point.time)}<br/>` : ""}` +
+              `${point.activity_type ? `활동: ${escapeHtml(point.activity_type)}` : ""}`
+          )
+          .addTo(layer);
+      });
+    }
+
+    if (showPhotos) {
+      data.photo_points.forEach((photo) => {
+        bounds.push([photo.latitude, photo.longitude] as L.LatLngExpression);
+        const preview = photoPreviews[photo.source_path];
+        const marker = L.marker([photo.latitude, photo.longitude], {
+          icon: L.divIcon({
+            className: "lifeline-map-photo-pin",
+            html: preview
+              ? `<img src="${preview}" alt="" />`
+              : `<span>사진</span>`,
+            iconSize: [34, 34],
+            iconAnchor: [17, 17]
+          })
+        });
+        marker
+          .bindPopup(
+            `<div class="map-photo-popup">` +
+              `${preview ? `<img src="${preview}" alt="" />` : ""}` +
+              `<strong>${escapeHtml(photo.file_name)}</strong>` +
+              `${photo.taken_at ? `<small>${escapeHtml(photo.taken_at)}</small>` : ""}` +
+              `</div>`
+          )
+          .addTo(layer);
+      });
+    }
+
+    if (bounds.length > 0) {
+      mapRef.current.fitBounds(L.latLngBounds(bounds), { padding: [34, 34], maxZoom: 16 });
+    } else {
+      mapRef.current.setView([37.5665, 126.978], 11);
+    }
+
+    window.setTimeout(() => mapRef.current?.invalidateSize(), 80);
+  }, [data, mapView.error, mapView.isLoading, photoPreviews, showPhotos, showPlaces, showRoute]);
+
+  useEffect(() => {
+    return () => {
+      mapRef.current?.remove();
+      mapRef.current = null;
+      layerRef.current = null;
+    };
+  }, []);
+
+  return createPortal(
+    <div className="location-map-backdrop" onPointerDown={onClose}>
+      <section className="location-map-modal" onPointerDown={(event) => event.stopPropagation()}>
+        <div className="location-map-head">
+          <div>
+            <p className="kicker">MAP TRACE</p>
+            <h3>{date} 이동 지도</h3>
+            <p>Google Timeline과 사진 GPS를 같은 날짜 위에 겹쳐 봅니다.</p>
+          </div>
+          <button type="button" onClick={onClose}>
+            닫기
+          </button>
+        </div>
+
+        {mapView.isLoading ? <p className="location-map-empty">지도 데이터를 정리하는 중입니다.</p> : null}
+        {mapView.error ? <p className="location-map-empty">{mapView.error}</p> : null}
+
+        {data && !mapView.isLoading && !mapView.error ? (
+          <>
+            <div className="location-map-summary">
+              <span>방문/좌표 {data.summary.timeline_point_count.toLocaleString()}개</span>
+              <span>사진 GPS {data.summary.photo_gps_count.toLocaleString()}장</span>
+              <span>방문 장소 {data.summary.place_count.toLocaleString()}곳</span>
+              {data.summary.distance_km !== null ? <span>약 {data.summary.distance_km.toFixed(1)}km</span> : null}
+              {data.summary.first_time && data.summary.last_time ? (
+                <span>{data.summary.first_time} - {data.summary.last_time}</span>
+              ) : null}
+            </div>
+
+            <div className="location-map-options">
+              <label>
+                <input type="checkbox" checked={showRoute} onChange={(event) => setShowRoute(event.target.checked)} />
+                이동 경로
+              </label>
+              <label>
+                <input type="checkbox" checked={showPlaces} onChange={(event) => setShowPlaces(event.target.checked)} />
+                Timeline 위치
+              </label>
+              <label>
+                <input type="checkbox" checked={showPhotos} onChange={(event) => setShowPhotos(event.target.checked)} />
+                사진 위치
+              </label>
+            </div>
+
+            {data.timeline_points.length === 0 && data.photo_points.length === 0 ? (
+              <p className="location-map-empty">지도에 표시할 위치 정보가 없습니다.</p>
+            ) : null}
+
+            <div ref={mapElementRef} className="location-map-canvas" />
+
+            {data.warnings.length > 0 ? (
+              <div className="location-map-warnings">
+                {data.warnings.map((warning) => (
+                  <span key={warning}>{warning}</span>
+                ))}
+              </div>
+            ) : null}
+          </>
+        ) : null}
+      </section>
+    </div>,
     document.body
   );
 }
@@ -5304,7 +5619,7 @@ function getDayNumber(date: string) {
 }
 
 function getKindsInItems(items: ArchiveItem[]) {
-  const order: ArchiveKind[] = ["diary", "calendar", "photo", "video", "chat", "text", "music", "other"];
+  const order: ArchiveKind[] = ["diary", "calendar", "location", "photo", "video", "chat", "text", "music", "other"];
   return order.filter((kind) => items.some((item) => item.kind === kind));
 }
 
@@ -5367,7 +5682,7 @@ function renderModeLabel(mode: TimelineMode, year: string | null, month: string 
 }
 
 function getKindSummary(items: ArchiveItem[]) {
-  const order: ArchiveKind[] = ["diary", "calendar", "photo", "video", "chat", "text", "music", "other"];
+  const order: ArchiveKind[] = ["diary", "calendar", "location", "photo", "video", "chat", "text", "music", "other"];
   const counts = items.reduce(
     (accumulator, item) => {
       accumulator[item.kind] += 1;
@@ -5381,6 +5696,7 @@ function getKindSummary(items: ArchiveItem[]) {
       text: 0,
       music: 0,
       calendar: 0,
+      location: 0,
       other: 0,
       unknown: 0
     } satisfies Record<ArchiveKind, number>
@@ -5409,6 +5725,7 @@ function getRecordTitle(item: ArchiveItem) {
   if (item.kind === "text") return "텍스트 기록";
   if (item.kind === "music") return "음악 기록";
   if (item.kind === "calendar") return item.name || "캘린더 일정";
+  if (item.kind === "location") return "이동 기록";
   if (item.kind === "other") return "기타 기록";
   if (item.kind === "unknown") return "미확인 기록";
 
@@ -5462,6 +5779,7 @@ function getRecordSubtitle(item: ArchiveItem) {
   if (item.kind === "text") return `텍스트 · ${summarizeSourceName(cleanSourceName(item.name))}`;
   if (item.kind === "music") return `음악 · ${summarizeSourceName(cleanSourceName(item.name))}`;
   if (item.kind === "calendar") return `캘린더 일정 · ${item.date}`;
+  if (item.kind === "location") return `Google Timeline · ${item.date}`;
   if (item.kind === "other") return `기타 · ${summarizeSourceName(cleanSourceName(item.name))}`;
   if (item.kind === "unknown") return `미확인 · ${summarizeSourceName(cleanSourceName(item.name))}`;
 
@@ -5609,6 +5927,15 @@ function truncateMiddle(value: string, maxLength: number) {
 
   const sideLength = Math.floor((maxLength - 1) / 2);
   return `${value.slice(0, sideLength)}…${value.slice(-sideLength)}`;
+}
+
+function escapeHtml(value: string) {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
 }
 
 function getDrillState(point: TimelinePoint, transition: DrillTransition | null) {

@@ -80,6 +80,64 @@ struct ArchiveSearchHit {
 }
 
 #[derive(Debug, Clone, Serialize)]
+struct MapTimelinePoint {
+    latitude: f64,
+    longitude: f64,
+    time: Option<String>,
+    label: Option<String>,
+    activity_type: Option<String>,
+    source: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct MapPhotoPoint {
+    latitude: f64,
+    longitude: f64,
+    altitude: Option<f64>,
+    taken_at: Option<String>,
+    file_name: String,
+    source_path: String,
+    item_path: String,
+    source: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct DayLocationSummary {
+    timeline_point_count: usize,
+    place_count: usize,
+    photo_gps_count: usize,
+    first_time: Option<String>,
+    last_time: Option<String>,
+    distance_km: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct DayLocationMapData {
+    date: String,
+    timeline_points: Vec<MapTimelinePoint>,
+    photo_points: Vec<MapPhotoPoint>,
+    summary: DayLocationSummary,
+    warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+struct TimelinePointDraft {
+    date: String,
+    time: Option<String>,
+    latitude: f64,
+    longitude: f64,
+    label: Option<String>,
+    activity_type: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct PhotoGps {
+    latitude: f64,
+    longitude: f64,
+    altitude: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 struct ChatMessage {
     author: String,
     time: String,
@@ -573,6 +631,16 @@ async fn search_archive_items(
 }
 
 #[tauri::command]
+async fn get_day_location_map(
+    date: String,
+    items: Vec<ArchiveItem>,
+) -> Result<DayLocationMapData, String> {
+    tauri::async_runtime::spawn_blocking(move || get_day_location_map_sync(date, items))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 fn read_text_file(path: String) -> Result<String, String> {
     fs::read_to_string(path).map_err(|error| error.to_string())
 }
@@ -641,6 +709,150 @@ fn search_archive_items_sync(
 
     hits.truncate(80);
     Ok(hits)
+}
+
+fn get_day_location_map_sync(
+    date: String,
+    items: Vec<ArchiveItem>,
+) -> Result<DayLocationMapData, String> {
+    if !is_valid_archive_date(&date) {
+        return Err("날짜 형식이 올바르지 않습니다.".to_string());
+    }
+
+    let mut timeline_points = Vec::new();
+    let mut photo_points = Vec::new();
+    let mut warnings = Vec::new();
+
+    for item in items.iter().filter(|item| item.date == date) {
+        if item.kind == "location" {
+            match fs::read_to_string(strip_record_fragment(&item.source_path)) {
+                Ok(text) => {
+                    timeline_points.extend(
+                        extract_google_timeline_points(&text)
+                            .into_iter()
+                            .filter(|point| point.date == date)
+                            .map(|point| MapTimelinePoint {
+                                latitude: point.latitude,
+                                longitude: point.longitude,
+                                time: point.time,
+                                label: point.label,
+                                activity_type: point.activity_type,
+                                source: "timeline".to_string(),
+                            }),
+                    );
+                }
+                Err(error) => warnings.push(format!("Timeline 파일을 읽지 못했습니다: {error}")),
+            }
+        }
+
+        if item.kind == "photo" {
+            match extract_photo_gps(Path::new(strip_record_fragment(&item.source_path))) {
+                Some(gps) => photo_points.push(MapPhotoPoint {
+                    latitude: gps.latitude,
+                    longitude: gps.longitude,
+                    altitude: gps.altitude,
+                    taken_at: extract_photo_metadata_time(Path::new(strip_record_fragment(
+                        &item.source_path,
+                    ))),
+                    file_name: source_file_name(item),
+                    source_path: item.source_path.clone(),
+                    item_path: item.path.clone(),
+                    source: "photo".to_string(),
+                }),
+                None => {}
+            }
+        }
+    }
+
+    timeline_points.sort_by(|left, right| left.time.cmp(&right.time));
+    dedupe_map_timeline_points(&mut timeline_points);
+    dedupe_map_photo_points(&mut photo_points);
+
+    let place_count = timeline_points
+        .iter()
+        .filter(|point| {
+            point
+                .label
+                .as_deref()
+                .is_some_and(|label| !label.trim().is_empty())
+        })
+        .count();
+    let first_time = timeline_points
+        .iter()
+        .filter_map(|point| point.time.clone())
+        .min();
+    let last_time = timeline_points
+        .iter()
+        .filter_map(|point| point.time.clone())
+        .max();
+    let distance_km =
+        (timeline_points.len() >= 2).then(|| approximate_distance_km(&timeline_points));
+
+    if !items.iter().any(|item| item.kind == "location") {
+        warnings.push("이 날짜에 Google Timeline 기록은 없습니다.".to_string());
+    }
+
+    if items.iter().any(|item| item.kind == "photo") && photo_points.is_empty() {
+        warnings
+            .push("일부 또는 전체 사진은 GPS 정보가 없어 지도에 표시되지 않았습니다.".to_string());
+    }
+
+    Ok(DayLocationMapData {
+        date,
+        summary: DayLocationSummary {
+            timeline_point_count: timeline_points.len(),
+            place_count,
+            photo_gps_count: photo_points.len(),
+            first_time,
+            last_time,
+            distance_km,
+        },
+        timeline_points,
+        photo_points,
+        warnings,
+    })
+}
+
+fn dedupe_map_timeline_points(points: &mut Vec<MapTimelinePoint>) {
+    let mut seen = std::collections::BTreeSet::new();
+    points.retain(|point| {
+        seen.insert(format!(
+            "{}|{:.6}|{:.6}",
+            point.time.as_deref().unwrap_or(""),
+            point.latitude,
+            point.longitude
+        ))
+    });
+}
+
+fn dedupe_map_photo_points(points: &mut Vec<MapPhotoPoint>) {
+    let mut seen = std::collections::BTreeSet::new();
+    points.retain(|point| seen.insert(point.source_path.clone()));
+}
+
+fn approximate_distance_km(points: &[MapTimelinePoint]) -> f64 {
+    points
+        .windows(2)
+        .map(|window| {
+            haversine_km(
+                window[0].latitude,
+                window[0].longitude,
+                window[1].latitude,
+                window[1].longitude,
+            )
+        })
+        .filter(|distance| distance.is_finite() && *distance < 500.0)
+        .sum()
+}
+
+fn haversine_km(left_lat: f64, left_lon: f64, right_lat: f64, right_lon: f64) -> f64 {
+    let radius_km = 6371.0;
+    let d_lat = (right_lat - left_lat).to_radians();
+    let d_lon = (right_lon - left_lon).to_radians();
+    let lat1 = left_lat.to_radians();
+    let lat2 = right_lat.to_radians();
+    let a = (d_lat / 2.0).sin().powi(2) + lat1.cos() * lat2.cos() * (d_lon / 2.0).sin().powi(2);
+    2.0 * radius_km * a.sqrt().asin()
 }
 
 fn search_item_metadata(item: &ArchiveItem, normalized_query: &str) -> Option<ArchiveSearchHit> {
@@ -808,6 +1020,7 @@ fn forced_kind_extensions(kind: &str) -> &'static [&'static str] {
         "photo" => &["jpg", "jpeg", "png", "webp", "gif", "heic"],
         "video" => &["mp4", "mov", "avi", "mkv", "webm"],
         "music" => &["mp3", "wav", "flac", "m4a", "aac", "ogg"],
+        "location" => &["json"],
         "diary" => &["pdf", "txt", "json"],
         "chat" => &["html", "htm", "txt", "csv"],
         "calendar" => &["ics"],
@@ -863,6 +1076,15 @@ fn process_archive_file(
         ));
     }
 
+    if kind == "location" {
+        return Ok(build_google_timeline_items(
+            path,
+            &name,
+            metadata.len(),
+            modified_ms,
+        ));
+    }
+
     let date = extract_media_date(path, &name, &kind, &metadata);
     let source_path = archive_absolute_path(path);
 
@@ -907,6 +1129,12 @@ fn process_archive_file_as_kind(
         )),
         "chat" => Ok(build_chat_items(path, &name, metadata.len(), modified_ms)),
         "calendar" => Ok(build_calendar_items(
+            path,
+            &name,
+            metadata.len(),
+            modified_ms,
+        )),
+        "location" => Ok(build_google_timeline_items(
             path,
             &name,
             metadata.len(),
@@ -1006,6 +1234,291 @@ fn calendar_item_from_ics_event(
         page: None,
         excerpt: (!excerpt.is_empty()).then_some(excerpt),
     })
+}
+
+fn build_google_timeline_items(
+    path: &Path,
+    name: &str,
+    size: u64,
+    modified_ms: u128,
+) -> Vec<ArchiveItem> {
+    let source_path = archive_absolute_path(path);
+    let text = fs::read_to_string(path).unwrap_or_default();
+    let mut by_date: BTreeMap<String, Vec<TimelinePointDraft>> = BTreeMap::new();
+
+    for point in extract_google_timeline_points(&text) {
+        by_date.entry(point.date.clone()).or_default().push(point);
+    }
+
+    by_date
+        .into_iter()
+        .map(|(date, points)| {
+            let place_count = points.iter().filter(|point| point.label.is_some()).count();
+            let first_time = points.iter().filter_map(|point| point.time.clone()).min();
+            let last_time = points.iter().filter_map(|point| point.time.clone()).max();
+            let excerpt = [
+                format!("Google Timeline · 위치 기록 {}개", points.len()),
+                (place_count > 0)
+                    .then(|| format!("방문 장소 {place_count}곳"))
+                    .unwrap_or_default(),
+                match (first_time, last_time) {
+                    (Some(first), Some(last)) => format!("{first} - {last}"),
+                    _ => String::new(),
+                },
+            ]
+            .into_iter()
+            .filter(|value| !value.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+
+            ArchiveItem {
+                name: format!("{date} Google Timeline - {name}"),
+                path: format!("{source_path}#location-{date}"),
+                source_path: source_path.clone(),
+                kind: "location".to_string(),
+                date,
+                size,
+                modified_ms,
+                page: None,
+                excerpt: Some(excerpt),
+            }
+        })
+        .collect()
+}
+
+fn looks_like_google_timeline_json(text: &str) -> bool {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
+        return false;
+    };
+
+    value
+        .get("locations")
+        .and_then(|value| value.as_array())
+        .is_some()
+        || value
+            .get("timelineObjects")
+            .and_then(|value| value.as_array())
+            .is_some()
+        || value
+            .get("semanticSegments")
+            .and_then(|value| value.as_array())
+            .is_some()
+        || value
+            .get("timelinePath")
+            .and_then(|value| value.as_array())
+            .is_some()
+}
+
+fn extract_google_timeline_points(text: &str) -> Vec<TimelinePointDraft> {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
+        return Vec::new();
+    };
+
+    let mut points = Vec::new();
+    collect_timeline_points_from_value(&value, None, None, None, &mut points);
+    dedupe_timeline_points(points)
+}
+
+fn collect_timeline_points_from_value(
+    value: &serde_json::Value,
+    inherited_time: Option<String>,
+    inherited_label: Option<String>,
+    inherited_activity: Option<String>,
+    points: &mut Vec<TimelinePointDraft>,
+) {
+    match value {
+        serde_json::Value::Object(map) => {
+            let current_time = object_timestamp(map).or(inherited_time);
+            let current_label = object_label(map).or(inherited_label);
+            let current_activity = object_activity_type(map).or(inherited_activity);
+
+            if let Some((latitude, longitude)) = object_coordinate(map) {
+                if let Some((date, time)) = current_time
+                    .as_deref()
+                    .and_then(parse_google_time_to_date_time)
+                {
+                    points.push(TimelinePointDraft {
+                        date,
+                        time,
+                        latitude,
+                        longitude,
+                        label: current_label.clone(),
+                        activity_type: current_activity.clone(),
+                    });
+                }
+            }
+
+            for child in map.values() {
+                collect_timeline_points_from_value(
+                    child,
+                    current_time.clone(),
+                    current_label.clone(),
+                    current_activity.clone(),
+                    points,
+                );
+            }
+        }
+        serde_json::Value::Array(values) => {
+            for child in values {
+                collect_timeline_points_from_value(
+                    child,
+                    inherited_time.clone(),
+                    inherited_label.clone(),
+                    inherited_activity.clone(),
+                    points,
+                );
+            }
+        }
+        _ => {}
+    }
+}
+
+fn object_coordinate(map: &serde_json::Map<String, serde_json::Value>) -> Option<(f64, f64)> {
+    let latitude = number_field(map, &["latitude", "lat"]).or_else(|| {
+        number_field(map, &["latitudeE7", "latE7"]).map(|value| value / 10_000_000.0)
+    })?;
+    let longitude = number_field(map, &["longitude", "lng", "lon"]).or_else(|| {
+        number_field(map, &["longitudeE7", "lngE7", "lonE7"]).map(|value| value / 10_000_000.0)
+    })?;
+
+    valid_coordinate(latitude, longitude).then_some((latitude, longitude))
+}
+
+fn number_field(map: &serde_json::Map<String, serde_json::Value>, keys: &[&str]) -> Option<f64> {
+    keys.iter().find_map(|key| {
+        map.get(*key).and_then(|value| {
+            value
+                .as_f64()
+                .or_else(|| value.as_i64().map(|number| number as f64))
+                .or_else(|| value.as_str()?.parse::<f64>().ok())
+        })
+    })
+}
+
+fn object_timestamp(map: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
+    for key in [
+        "timestamp",
+        "timestampMs",
+        "startTimestamp",
+        "endTimestamp",
+        "time",
+        "startTime",
+    ] {
+        if let Some(value) = map.get(key).and_then(value_to_string) {
+            return Some(value);
+        }
+    }
+
+    map.get("duration")
+        .and_then(|value| value.as_object())
+        .and_then(|duration| {
+            duration
+                .get("startTimestamp")
+                .or_else(|| duration.get("startTimestampMs"))
+                .or_else(|| duration.get("startTime"))
+                .and_then(value_to_string)
+        })
+}
+
+fn object_label(map: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
+    for key in ["name", "address", "place", "placeId"] {
+        if let Some(value) = map.get(key).and_then(value_to_string) {
+            if !value.trim().is_empty() {
+                return Some(value);
+            }
+        }
+    }
+
+    map.get("location")
+        .and_then(|value| value.as_object())
+        .and_then(object_label)
+}
+
+fn object_activity_type(map: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
+    for key in ["activityType", "type"] {
+        if let Some(value) = map.get(key).and_then(value_to_string) {
+            if matches!(
+                value.as_str(),
+                "WALKING" | "IN_VEHICLE" | "CYCLING" | "TRANSIT" | "RUNNING" | "FLYING" | "UNKNOWN"
+            ) {
+                return Some(value);
+            }
+        }
+    }
+
+    map.get("activity")
+        .and_then(|value| value.as_object())
+        .and_then(object_activity_type)
+}
+
+fn value_to_string(value: &serde_json::Value) -> Option<String> {
+    value
+        .as_str()
+        .map(|value| value.to_string())
+        .or_else(|| value.as_i64().map(|value| value.to_string()))
+}
+
+fn parse_google_time_to_date_time(value: &str) -> Option<(String, Option<String>)> {
+    let trimmed = value.trim();
+    if trimmed.len() >= 10 && trimmed.as_bytes().get(4) == Some(&b'-') {
+        let date = trimmed.get(0..10)?.to_string();
+        if !is_valid_archive_date(&date) {
+            return None;
+        }
+
+        let time = trimmed
+            .get(11..16)
+            .filter(|time| time.chars().all(|ch| ch.is_ascii_digit() || ch == ':'))
+            .map(|time| time.to_string());
+
+        return Some((date, time));
+    }
+
+    let millis = trimmed.parse::<i64>().ok()?;
+    let seconds = if trimmed.len() > 10 {
+        millis / 1000
+    } else {
+        millis
+    };
+    unix_seconds_to_date_time(seconds)
+}
+
+fn unix_seconds_to_date_time(seconds: i64) -> Option<(String, Option<String>)> {
+    let days = seconds.div_euclid(86_400);
+    let day_seconds = seconds.rem_euclid(86_400);
+    let (year, month, day) = civil_from_days(days);
+    let date = format!("{year:04}-{month:02}-{day:02}");
+    if !is_valid_archive_date(&date) {
+        return None;
+    }
+    let hour = day_seconds / 3600;
+    let minute = (day_seconds % 3600) / 60;
+    Some((date, Some(format!("{hour:02}:{minute:02}"))))
+}
+
+fn dedupe_timeline_points(points: Vec<TimelinePointDraft>) -> Vec<TimelinePointDraft> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut output = Vec::new();
+
+    for point in points {
+        let key = format!(
+            "{}|{}|{:.6}|{:.6}",
+            point.date,
+            point.time.as_deref().unwrap_or(""),
+            point.latitude,
+            point.longitude
+        );
+        if seen.insert(key) {
+            output.push(point);
+        }
+    }
+
+    output.sort_by(|left, right| {
+        left.date
+            .cmp(&right.date)
+            .then_with(|| left.time.cmp(&right.time))
+    });
+    output
 }
 
 fn extract_ics_events(text: &str) -> Vec<BTreeMap<String, String>> {
@@ -2813,7 +3326,15 @@ fn classify_file(path: &Path, diary_patterns: &[String]) -> Option<String> {
         }
         "html" | "htm" | "csv" => "chat",
         "ics" => "calendar",
-        "json" | "txt" => return Some(classify_text_file(path, name, diary_patterns)),
+        "json" => {
+            let text = fs::read_to_string(path).unwrap_or_default();
+            if looks_like_google_timeline_json(&text) {
+                "location"
+            } else {
+                return Some(classify_text_file(path, name, diary_patterns));
+            }
+        }
+        "txt" => return Some(classify_text_file(path, name, diary_patterns)),
         _ => return None,
     };
 
@@ -3089,6 +3610,22 @@ fn extract_photo_metadata_date(path: &Path) -> Option<String> {
     }
 }
 
+fn extract_photo_metadata_time(path: &Path) -> Option<String> {
+    extract_photo_metadata_date(path)
+}
+
+fn extract_photo_gps(path: &Path) -> Option<PhotoGps> {
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    let bytes = read_file_prefix(path, 5 * 1024 * 1024).ok()?;
+
+    match extension.as_str() {
+        "jpg" | "jpeg" => extract_jpeg_exif_tiff(&bytes).and_then(extract_exif_gps_from_tiff),
+        "png" => extract_png_exif_tiff(&bytes).and_then(extract_exif_gps_from_tiff),
+        "webp" => extract_webp_exif_tiff(&bytes).and_then(extract_exif_gps_from_tiff),
+        _ => None,
+    }
+}
+
 fn extract_video_metadata_date(path: &Path) -> Option<String> {
     let extension = path.extension()?.to_str()?.to_ascii_lowercase();
 
@@ -3135,6 +3672,10 @@ fn read_file_edges(path: &Path, edge_size: usize) -> Result<Vec<u8>, String> {
 }
 
 fn extract_jpeg_exif_date(bytes: &[u8]) -> Option<String> {
+    extract_jpeg_exif_tiff(bytes).and_then(extract_exif_date_from_tiff)
+}
+
+fn extract_jpeg_exif_tiff(bytes: &[u8]) -> Option<&[u8]> {
     if !bytes.starts_with(&[0xff, 0xd8]) {
         return None;
     }
@@ -3172,7 +3713,7 @@ fn extract_jpeg_exif_date(bytes: &[u8]) -> Option<String> {
 
         let segment = &bytes[index + 2..index + segment_length];
         if marker == 0xe1 && segment.starts_with(b"Exif\0\0") {
-            return extract_exif_date_from_tiff(&segment[6..]);
+            return Some(&segment[6..]);
         }
 
         index += segment_length;
@@ -3182,6 +3723,47 @@ fn extract_jpeg_exif_date(bytes: &[u8]) -> Option<String> {
 }
 
 fn extract_png_metadata_date(bytes: &[u8]) -> Option<String> {
+    if let Some(date) = extract_png_exif_tiff(bytes).and_then(extract_exif_date_from_tiff) {
+        return Some(date);
+    }
+
+    const PNG_SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+    if !bytes.starts_with(PNG_SIGNATURE) {
+        return None;
+    }
+
+    let mut index = 8;
+    while index + 12 <= bytes.len() {
+        let chunk_length = u32::from_be_bytes([
+            bytes[index],
+            bytes[index + 1],
+            bytes[index + 2],
+            bytes[index + 3],
+        ]) as usize;
+        let chunk_type = &bytes[index + 4..index + 8];
+        let data_start = index + 8;
+        let data_end = data_start.saturating_add(chunk_length);
+
+        if data_end + 4 > bytes.len() {
+            break;
+        }
+
+        let data = &bytes[data_start..data_end];
+        if chunk_type == b"tEXt" || chunk_type == b"iTXt" {
+            if let Ok(text) = std::str::from_utf8(data) {
+                if let Some(date) = extract_date_from_name(text) {
+                    return Some(date);
+                }
+            }
+        }
+
+        index = data_end + 4;
+    }
+
+    None
+}
+
+fn extract_png_exif_tiff(bytes: &[u8]) -> Option<&[u8]> {
     const PNG_SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
     if !bytes.starts_with(PNG_SIGNATURE) {
         return None;
@@ -3205,17 +3787,7 @@ fn extract_png_metadata_date(bytes: &[u8]) -> Option<String> {
 
         let data = &bytes[data_start..data_end];
         if chunk_type == b"eXIf" {
-            if let Some(date) = extract_exif_date_from_tiff(data) {
-                return Some(date);
-            }
-        }
-
-        if chunk_type == b"tEXt" || chunk_type == b"iTXt" {
-            if let Ok(text) = std::str::from_utf8(data) {
-                if let Some(date) = extract_date_from_name(text) {
-                    return Some(date);
-                }
-            }
+            return Some(data);
         }
 
         index = data_end + 4;
@@ -3225,6 +3797,10 @@ fn extract_png_metadata_date(bytes: &[u8]) -> Option<String> {
 }
 
 fn extract_webp_exif_date(bytes: &[u8]) -> Option<String> {
+    extract_webp_exif_tiff(bytes).and_then(extract_exif_date_from_tiff)
+}
+
+fn extract_webp_exif_tiff(bytes: &[u8]) -> Option<&[u8]> {
     if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WEBP" {
         return None;
     }
@@ -3246,7 +3822,7 @@ fn extract_webp_exif_date(bytes: &[u8]) -> Option<String> {
         }
 
         if chunk_type == b"EXIF" {
-            return extract_exif_date_from_tiff(&bytes[data_start..data_end]);
+            return Some(&bytes[data_start..data_end]);
         }
 
         index = data_end + (chunk_length % 2);
@@ -3289,6 +3865,7 @@ struct ExifIfdDates {
     original: Option<String>,
     digitized: Option<String>,
     exif_offset: Option<u32>,
+    gps_offset: Option<u32>,
 }
 
 fn read_exif_ifd_dates(tiff: &[u8], offset: usize, little_endian: bool) -> Option<ExifIfdDates> {
@@ -3345,11 +3922,147 @@ fn read_exif_ifd_dates(tiff: &[u8], offset: usize, little_endian: bool) -> Optio
                 .and_then(|value| parse_metadata_date(&value))
             }
             0x8769 => dates.exif_offset = Some(value_offset),
+            0x8825 => dates.gps_offset = Some(value_offset),
             _ => {}
         }
     }
 
     Some(dates)
+}
+
+fn extract_exif_gps_from_tiff(tiff: &[u8]) -> Option<PhotoGps> {
+    if tiff.len() < 8 {
+        return None;
+    }
+
+    let little_endian = match &tiff[0..2] {
+        b"II" => true,
+        b"MM" => false,
+        _ => return None,
+    };
+
+    if read_u16(tiff, 2, little_endian)? != 42 {
+        return None;
+    }
+
+    let ifd0_offset = read_u32(tiff, 4, little_endian)? as usize;
+    let ifd0 = read_exif_ifd_dates(tiff, ifd0_offset, little_endian)?;
+    let gps_offset = ifd0.gps_offset? as usize;
+    read_gps_ifd(tiff, gps_offset, little_endian)
+}
+
+fn read_gps_ifd(tiff: &[u8], offset: usize, little_endian: bool) -> Option<PhotoGps> {
+    if offset + 2 > tiff.len() {
+        return None;
+    }
+
+    let entry_count = read_u16(tiff, offset, little_endian)? as usize;
+    let mut latitude_ref = None::<String>;
+    let mut longitude_ref = None::<String>;
+    let mut latitude = None::<f64>;
+    let mut longitude = None::<f64>;
+    let mut altitude_ref = 0u8;
+    let mut altitude = None::<f64>;
+
+    for entry_index in 0..entry_count {
+        let entry_offset = offset + 2 + entry_index * 12;
+        if entry_offset + 12 > tiff.len() {
+            break;
+        }
+
+        let tag = read_u16(tiff, entry_offset, little_endian)?;
+        let field_type = read_u16(tiff, entry_offset + 2, little_endian)?;
+        let count = read_u32(tiff, entry_offset + 4, little_endian)? as usize;
+        let value_offset = read_u32(tiff, entry_offset + 8, little_endian)?;
+
+        match tag {
+            0x0001 => {
+                latitude_ref = read_exif_ascii_value(
+                    tiff,
+                    entry_offset + 8,
+                    value_offset,
+                    field_type,
+                    count,
+                    little_endian,
+                )
+            }
+            0x0002 => {
+                latitude =
+                    read_exif_rational_triplet(tiff, value_offset, field_type, count, little_endian)
+            }
+            0x0003 => {
+                longitude_ref = read_exif_ascii_value(
+                    tiff,
+                    entry_offset + 8,
+                    value_offset,
+                    field_type,
+                    count,
+                    little_endian,
+                )
+            }
+            0x0004 => {
+                longitude =
+                    read_exif_rational_triplet(tiff, value_offset, field_type, count, little_endian)
+            }
+            0x0005 => altitude_ref = tiff.get(entry_offset + 8).copied().unwrap_or(0),
+            0x0006 => {
+                altitude = read_exif_rational_value(tiff, value_offset as usize, little_endian)
+            }
+            _ => {}
+        }
+    }
+
+    let mut lat = latitude?;
+    let mut lon = longitude?;
+    if latitude_ref
+        .as_deref()
+        .is_some_and(|value| value.eq_ignore_ascii_case("S"))
+    {
+        lat = -lat;
+    }
+    if longitude_ref
+        .as_deref()
+        .is_some_and(|value| value.eq_ignore_ascii_case("W"))
+    {
+        lon = -lon;
+    }
+    if !valid_coordinate(lat, lon) {
+        return None;
+    }
+    if altitude_ref == 1 {
+        altitude = altitude.map(|value| -value);
+    }
+
+    Some(PhotoGps {
+        latitude: lat,
+        longitude: lon,
+        altitude,
+    })
+}
+
+fn read_exif_rational_triplet(
+    tiff: &[u8],
+    value_offset: u32,
+    field_type: u16,
+    count: usize,
+    little_endian: bool,
+) -> Option<f64> {
+    if field_type != 5 || count < 3 {
+        return None;
+    }
+
+    let start = value_offset as usize;
+    let degrees = read_exif_rational_value(tiff, start, little_endian)?;
+    let minutes = read_exif_rational_value(tiff, start + 8, little_endian)?;
+    let seconds = read_exif_rational_value(tiff, start + 16, little_endian)?;
+
+    Some(degrees + minutes / 60.0 + seconds / 3600.0)
+}
+
+fn read_exif_rational_value(tiff: &[u8], offset: usize, little_endian: bool) -> Option<f64> {
+    let numerator = read_u32(tiff, offset, little_endian)? as f64;
+    let denominator = read_u32(tiff, offset + 4, little_endian)? as f64;
+    (denominator != 0.0).then_some(numerator / denominator)
 }
 
 fn read_exif_ascii_value(
@@ -3786,6 +4499,27 @@ fn normalize_date(year: String, month: String, day: String) -> Option<String> {
     Some(format!("{year_value:04}-{month_value:02}-{day_value:02}"))
 }
 
+fn is_valid_archive_date(date: &str) -> bool {
+    if date.len() != 10 {
+        return false;
+    }
+
+    normalize_date(
+        date[0..4].to_string(),
+        date[5..7].to_string(),
+        date[8..10].to_string(),
+    )
+    .as_deref()
+        == Some(date)
+}
+
+fn valid_coordinate(latitude: f64, longitude: f64) -> bool {
+    latitude.is_finite()
+        && longitude.is_finite()
+        && (-90.0..=90.0).contains(&latitude)
+        && (-180.0..=180.0).contains(&longitude)
+}
+
 fn normalize_month(year: String, month: String) -> Option<(u16, u8)> {
     let year_value = year.parse::<u16>().ok()?;
     let month_value = month.parse::<u8>().ok()?;
@@ -4157,7 +4891,9 @@ fn file_type_for_item(item: &ArchiveItem) -> &'static str {
         "diary" => "diary",
         "chat" => "chat",
         "text" => "text",
+        "music" => "music",
         "calendar" => "calendar",
+        "location" => "location",
         _ => "unknown",
     }
 }
@@ -4167,9 +4903,11 @@ fn mime_type_for_item(item: &ArchiveItem) -> Option<&'static str> {
     match item.kind.as_str() {
         "photo" => image_mime_type(path),
         "video" => Some("video/*"),
+        "music" => Some("audio/*"),
         "diary" => Some("application/pdf"),
         "chat" | "text" => Some("text/plain"),
         "calendar" => Some("text/calendar"),
+        "location" => Some("application/json"),
         _ => None,
     }
 }
@@ -4338,6 +5076,7 @@ fn main() {
             load_archive_state,
             save_archive_state,
             search_archive_items,
+            get_day_location_map,
             read_text_file,
             write_text_file,
             get_database_path,
