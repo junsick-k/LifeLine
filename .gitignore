@@ -4,3 +4,5 @@ src-tauri/target
 src-tauri/gen
 data/*.sqlite
 data/*.db
+.env
+.env.local
