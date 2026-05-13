@@ -5395,6 +5395,16 @@ h2 {
   color: rgba(232, 255, 250, 0.78);
 }
 
+.location-map-token-note {
+  margin: -4px 0 0;
+  border: 1px solid rgba(228, 179, 99, 0.1);
+  border-radius: 14px;
+  padding: 9px 11px;
+  color: rgba(248, 232, 198, 0.58);
+  background: rgba(228, 179, 99, 0.045);
+  font-size: 0.78rem;
+}
+
 .location-map-canvas {
   min-height: 360px;
   overflow: hidden;

@@ -162,6 +162,12 @@ type ImportGuide = {
 };
 
 type MapTileStyle = "dark" | "light";
+type MapTileConfig = {
+  label: string;
+  url: string;
+  attribution: string;
+  isFallback: boolean;
+};
 
 const previewUrlCache = new Map<string, string>();
 const PREVIEW_URL_CACHE_LIMIT = 160;
@@ -169,27 +175,52 @@ const SOUND_PATHS = {
   introLineUnfurl: "/sounds/intro_line_unfurl.mp3",
   timelineClick: "/sounds/timeline_click.mp3"
 } as const;
+const JAWG_ACCESS_TOKEN = String(import.meta.env.VITE_JAWG_ACCESS_TOKEN ?? "").trim();
 const MAP_TILE_STYLES: Record<
   MapTileStyle,
   {
     label: string;
-    url: string;
-    attribution: string;
+    jawgStyle: "jawg-dark" | "jawg-sunny";
+    fallbackUrl: string;
   }
 > = {
   dark: {
     label: "다크 지도",
-    url: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
-    attribution:
-      '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
+    jawgStyle: "jawg-dark",
+    fallbackUrl: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
   },
   light: {
     label: "라이트 지도",
-    url: "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",
-    attribution:
-      '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
+    jawgStyle: "jawg-sunny",
+    fallbackUrl: "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"
   }
 };
+const JAWG_ATTRIBUTION =
+  '<a href="https://jawg.io" title="Tiles Courtesy of Jawg Maps" target="_blank">&copy; <b>Jawg</b>Maps</a> | <a href="https://www.openstreetmap.org/copyright" title="OpenStreetMap is open data licensed under ODbL" target="_blank">&copy; OpenStreetMap</a>';
+const CARTO_FALLBACK_ATTRIBUTION =
+  '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>';
+
+function getMapTileConfig(style: MapTileStyle): MapTileConfig {
+  const tileStyle = MAP_TILE_STYLES[style];
+
+  if (JAWG_ACCESS_TOKEN) {
+    return {
+      label: tileStyle.label,
+      url: `https://tile.jawg.io/${tileStyle.jawgStyle}/{z}/{x}/{y}{r}.png?access-token=${encodeURIComponent(
+        JAWG_ACCESS_TOKEN
+      )}`,
+      attribution: JAWG_ATTRIBUTION,
+      isFallback: false
+    };
+  }
+
+  return {
+    label: tileStyle.label,
+    url: tileStyle.fallbackUrl,
+    attribution: CARTO_FALLBACK_ATTRIBUTION,
+    isFallback: true
+  };
+}
 
 type TimelinePoint = {
   id: string;
@@ -4294,6 +4325,7 @@ function DayLocationMapModal({
   const [showPhotos, setShowPhotos] = useState(true);
   const [showPlaces, setShowPlaces] = useState(true);
   const [tileStyle, setTileStyle] = useState<MapTileStyle>("dark");
+  const activeTileConfig = getMapTileConfig(tileStyle);
   const [photoPreviews, setPhotoPreviews] = useState<Record<string, string>>({});
   const mapElementRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<LeafletMap | null>(null);
@@ -4333,12 +4365,11 @@ function DayLocationMapModal({
     }
 
     if (activeTileStyleRef.current !== tileStyle) {
-      const tileConfig = MAP_TILE_STYLES[tileStyle];
       tileLayerRef.current?.remove();
-      tileLayerRef.current = L.tileLayer(tileConfig.url, {
-        maxZoom: 20,
+      tileLayerRef.current = L.tileLayer(activeTileConfig.url, {
+        maxZoom: activeTileConfig.isFallback ? 20 : 22,
         subdomains: ["a", "b", "c", "d"],
-        attribution: tileConfig.attribution
+        attribution: activeTileConfig.attribution
       }).addTo(mapRef.current);
       activeTileStyleRef.current = tileStyle;
     }
@@ -4496,6 +4527,13 @@ function DayLocationMapModal({
                 사진 위치
               </label>
             </div>
+
+            {activeTileConfig.isFallback ? (
+              <p className="location-map-token-note">
+                Jawg 지도 토큰이 설정되지 않아 임시 기본 타일로 표시 중입니다. `.env`에 VITE_JAWG_ACCESS_TOKEN을
+                추가하면 Jawg Sunny/Dark가 적용됩니다.
+              </p>
+            ) : null}
 
             {data.timeline_points.length === 0 && data.photo_points.length === 0 ? (
               <p className="location-map-empty">지도에 표시할 위치 정보가 없습니다.</p>
