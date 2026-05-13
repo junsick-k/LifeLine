@@ -184,6 +184,7 @@ const SOUND_PATHS = {
   ambientSpace: "/sounds/ambient_space.mp3"
 } as const;
 const soundCooldowns = new Map<string, number>();
+const activeSoundCounts = new Map<string, number>();
 const JAWG_ACCESS_TOKEN = String(import.meta.env.VITE_JAWG_ACCESS_TOKEN ?? "").trim();
 const MAP_TILE_STYLES: Record<
   MapTileStyle,
@@ -617,20 +618,39 @@ function App() {
   const analysisRunRef = useRef(0);
   const scannedFoldersRef = useRef<string[]>([]);
   const settingsRef = useRef(settings);
+  const lastHoverSoundTargetRef = useRef<Element | null>(null);
+  const lastHoverSoundAtRef = useRef(0);
 
   useEffect(() => {
     settingsRef.current = settings;
   }, [settings]);
 
   useEffect(() => {
+    if (settings.soundEnabled && settings.introSoundEnabled) return;
+
+    fadeOutAudioElement(introBirthAudioRef.current, 900);
+    introBirthAudioRef.current = null;
+  }, [settings.introSoundEnabled, settings.soundEnabled]);
+
+  useEffect(() => {
     if (introState !== "intro") return;
 
     if (settings.soundEnabled && settings.introSoundEnabled) {
       stopAudioElement(introBirthAudioRef.current);
-      introBirthAudioRef.current = playSound(SOUND_PATHS.introBirth, settings.soundVolume * 0.42, {
+      const introAudio = playSound(SOUND_PATHS.introBirth, settings.soundVolume * 0.42, {
         cooldownMs: 1200,
         restart: true
       });
+      introBirthAudioRef.current = introAudio;
+      if (introAudio) {
+        const cleanupIntroAudio = () => {
+          if (introBirthAudioRef.current === introAudio) {
+            introBirthAudioRef.current = null;
+          }
+        };
+        introAudio.addEventListener("ended", cleanupIntroAudio, { once: true });
+        introAudio.addEventListener("error", cleanupIntroAudio, { once: true });
+      }
     }
 
     introTimer.current = window.setTimeout(() => {
@@ -643,8 +663,6 @@ function App() {
         window.clearTimeout(introTimer.current);
         introTimer.current = null;
       }
-      stopAudioElement(introBirthAudioRef.current);
-      introBirthAudioRef.current = null;
     };
   }, [introState, settings.introSoundEnabled, settings.soundEnabled, settings.soundVolume]);
 
@@ -767,7 +785,17 @@ function App() {
       );
       if (!hoverTarget) return;
 
-      playConfiguredSound(settingsRef.current, SOUND_PATHS.hoverGlow, 0.16, { cooldownMs: 900 });
+      const now = Date.now();
+      const isSameHoverTarget = lastHoverSoundTargetRef.current === hoverTarget;
+      if (isSameHoverTarget && now - lastHoverSoundAtRef.current < 800) return;
+      if (!isSameHoverTarget && now - lastHoverSoundAtRef.current < 90) return;
+
+      lastHoverSoundTargetRef.current = hoverTarget;
+      lastHoverSoundAtRef.current = now;
+      playConfiguredSound(settingsRef.current, SOUND_PATHS.hoverGlow, 0.16, {
+        cooldownMs: 60,
+        maxConcurrent: 3
+      });
     }
 
     document.addEventListener("pointerdown", handlePointerDown, { capture: true });
@@ -940,7 +968,15 @@ function App() {
       window.clearTimeout(introTimer.current);
       introTimer.current = null;
     }
-    stopAudioElement(introBirthAudioRef.current);
+    setIntroState("ready");
+  }
+
+  function skipIntro() {
+    if (introTimer.current) {
+      window.clearTimeout(introTimer.current);
+      introTimer.current = null;
+    }
+    fadeOutAudioElement(introBirthAudioRef.current, 1100);
     introBirthAudioRef.current = null;
     setIntroState("ready");
   }
@@ -2047,7 +2083,7 @@ function App() {
       </section>
     </main>
     {introState === "intro" && profile ? (
-      <BirthIntro profile={profile} birthOffset={introBirthOffset} onSkip={finishIntro} />
+      <BirthIntro profile={profile} birthOffset={introBirthOffset} onSkip={skipIntro} />
     ) : null}
     </>
   );
@@ -5604,6 +5640,7 @@ function rememberPreviewUrl(path: string, url: string) {
 
 type SoundOptions = {
   cooldownMs?: number;
+  maxConcurrent?: number;
   restart?: boolean;
 };
 
@@ -5622,12 +5659,39 @@ function playRawSound(path: string, volume = 0.3, options: SoundOptions = {}) {
   const cooldownMs = options.cooldownMs ?? 80;
   const lastPlayedAt = soundCooldowns.get(path) ?? 0;
   if (!options.restart && now - lastPlayedAt < cooldownMs) return null;
+
+  if (options.maxConcurrent) {
+    const activeCount = activeSoundCounts.get(path) ?? 0;
+    if (activeCount >= options.maxConcurrent) return null;
+    activeSoundCounts.set(path, activeCount + 1);
+  }
+
   soundCooldowns.set(path, now);
 
   const audio = new Audio(path);
   audio.preload = "auto";
   audio.volume = clampVolume(volume);
+  if (options.maxConcurrent) {
+    const releaseActiveSound = () => {
+      const activeCount = activeSoundCounts.get(path) ?? 1;
+      if (activeCount <= 1) {
+        activeSoundCounts.delete(path);
+        return;
+      }
+      activeSoundCounts.set(path, activeCount - 1);
+    };
+    audio.addEventListener("ended", releaseActiveSound, { once: true });
+    audio.addEventListener("error", releaseActiveSound, { once: true });
+  }
   audio.play().catch(() => {
+    if (options.maxConcurrent) {
+      const activeCount = activeSoundCounts.get(path) ?? 1;
+      if (activeCount <= 1) {
+        activeSoundCounts.delete(path);
+      } else {
+        activeSoundCounts.set(path, activeCount - 1);
+      }
+    }
     // Some webviews block autoplay until the first user gesture. The app should stay quiet, not fail.
   });
   return audio;
@@ -5641,6 +5705,34 @@ function stopAudioElement(audio: HTMLAudioElement | null) {
   } catch {
     // Audio cleanup should never block the archive UI.
   }
+}
+
+function fadeOutAudioElement(audio: HTMLAudioElement | null, durationMs = 1200) {
+  if (!audio) return;
+
+  const fadingAudio = audio;
+  const startVolume = audio.volume;
+  if (startVolume <= 0 || audio.paused) {
+    stopAudioElement(audio);
+    return;
+  }
+
+  const startedAt = performance.now();
+
+  function tick(now: number) {
+    const progress = Math.min(1, (now - startedAt) / durationMs);
+    fadingAudio.volume = startVolume * (1 - progress);
+
+    if (progress < 1 && !fadingAudio.paused) {
+      window.requestAnimationFrame(tick);
+      return;
+    }
+
+    stopAudioElement(fadingAudio);
+    fadingAudio.volume = startVolume;
+  }
+
+  window.requestAnimationFrame(tick);
 }
 
 function clampVolume(value: number) {
