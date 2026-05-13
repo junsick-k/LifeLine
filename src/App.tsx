@@ -781,7 +781,7 @@ function App() {
       const target = event.target as HTMLElement | null;
       if (!target) return;
       const hoverTarget = target.closest(
-        ".time-signal:not(:disabled), .life-map-star:not(:disabled), .event-branch-text, .life-map-event, .memory-card, .gallery-media-card, .record-card"
+        ".time-signal:not(:disabled), .life-map-star:not(:disabled), .life-map-event"
       );
       if (!hoverTarget) return;
 
