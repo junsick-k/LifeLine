@@ -113,6 +113,10 @@ type ArchiveSearchDateGroup = {
 type AppSettings = {
   soundEnabled: boolean;
   soundVolume: number;
+  ambientEnabled: boolean;
+  ambientVolume: number;
+  introSoundEnabled: boolean;
+  hoverSoundEnabled: boolean;
   showIntroOnLaunch: boolean;
   motionLevel: MotionLevel;
   diaryPatterns: string[];
@@ -172,9 +176,14 @@ type MapTileConfig = {
 const previewUrlCache = new Map<string, string>();
 const PREVIEW_URL_CACHE_LIMIT = 160;
 const SOUND_PATHS = {
-  introLineUnfurl: "/sounds/intro_line_unfurl.mp3",
-  timelineClick: "/sounds/timeline_click.mp3"
+  introBirth: "/sounds/intro_birth.mp3",
+  timelineClick: "/sounds/timeline_click.mp3",
+  timelineSelect: "/sounds/timeline_select.mp3",
+  timelineMove: "/sounds/timeline_move.mp3",
+  hoverGlow: "/sounds/hover_glow.mp3",
+  ambientSpace: "/sounds/ambient_space.mp3"
 } as const;
+const soundCooldowns = new Map<string, number>();
 const JAWG_ACCESS_TOKEN = String(import.meta.env.VITE_JAWG_ACCESS_TOKEN ?? "").trim();
 const MAP_TILE_STYLES: Record<
   MapTileStyle,
@@ -313,12 +322,16 @@ const LIFE_EVENTS_STORAGE_KEY = "lifeline-events";
 const LIFE_SETTINGS_STORAGE_KEY = "lifeline-settings";
 const LIFE_SCAN_LOG_STORAGE_KEY = "lifeline-scan-log";
 const LIFE_RECORD_TAGS_STORAGE_KEY = "lifeline-record-tags";
-const INTRO_DURATION_MS = 4600;
+const INTRO_DURATION_MS = 11200;
 const DEFAULT_DIARY_PATTERNS = ["diary", "journal", "haema", "일기", "yyyy-mm", "yyyymm", "yy-mm-dd"];
 
 const DEFAULT_SETTINGS: AppSettings = {
   soundEnabled: true,
-  soundVolume: 0.42,
+  soundVolume: 0.32,
+  ambientEnabled: false,
+  ambientVolume: 0.18,
+  introSoundEnabled: true,
+  hoverSoundEnabled: true,
   showIntroOnLaunch: true,
   motionLevel: "full",
   diaryPatterns: DEFAULT_DIARY_PATTERNS
@@ -599,24 +612,29 @@ function App() {
   const birthSignalRef = useRef<HTMLButtonElement | null>(null);
   const drillTimer = useRef<number | null>(null);
   const introTimer = useRef<number | null>(null);
-  const introLineSoundTimer = useRef<number | null>(null);
+  const introBirthAudioRef = useRef<HTMLAudioElement | null>(null);
+  const ambientAudioRef = useRef<HTMLAudioElement | null>(null);
   const analysisRunRef = useRef(0);
   const scannedFoldersRef = useRef<string[]>([]);
-  const hasPlayedIntroLineSoundRef = useRef(false);
+  const settingsRef = useRef(settings);
+
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
 
   useEffect(() => {
     if (introState !== "intro") return;
 
-    if (!hasPlayedIntroLineSoundRef.current) {
-      hasPlayedIntroLineSoundRef.current = true;
-      introLineSoundTimer.current = window.setTimeout(() => {
-        playAppSound(SOUND_PATHS.introLineUnfurl, 1);
-        introLineSoundTimer.current = null;
-      }, 1960);
+    if (settings.soundEnabled && settings.introSoundEnabled) {
+      stopAudioElement(introBirthAudioRef.current);
+      introBirthAudioRef.current = playSound(SOUND_PATHS.introBirth, settings.soundVolume * 0.42, {
+        cooldownMs: 1200,
+        restart: true
+      });
     }
 
     introTimer.current = window.setTimeout(() => {
-      setIntroState("ready");
+      finishIntro();
       introTimer.current = null;
     }, INTRO_DURATION_MS);
 
@@ -625,12 +643,10 @@ function App() {
         window.clearTimeout(introTimer.current);
         introTimer.current = null;
       }
-      if (introLineSoundTimer.current) {
-        window.clearTimeout(introLineSoundTimer.current);
-        introLineSoundTimer.current = null;
-      }
+      stopAudioElement(introBirthAudioRef.current);
+      introBirthAudioRef.current = null;
     };
-  }, [introState, settings.soundEnabled, settings.soundVolume]);
+  }, [introState, settings.introSoundEnabled, settings.soundEnabled, settings.soundVolume]);
 
   useEffect(() => {
     function updateViewportWidth() {
@@ -728,6 +744,62 @@ function App() {
   useEffect(() => {
     saveScanLog(scanLog);
   }, [scanLog]);
+
+  useEffect(() => {
+    function handlePointerDown(event: PointerEvent) {
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+
+      if (target.closest(".time-signal, .life-map-star, .event-branch-text, .life-map-event, .timeline-travel-controls button")) {
+        return;
+      }
+
+      if (target.closest("button, [role='button'], input, select")) {
+        playConfiguredSound(settingsRef.current, SOUND_PATHS.timelineClick, 0.3, { cooldownMs: 80 });
+      }
+    }
+
+    function handlePointerOver(event: PointerEvent) {
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+      const hoverTarget = target.closest(
+        ".time-signal:not(:disabled), .life-map-star:not(:disabled), .event-branch-text, .life-map-event, .memory-card, .gallery-media-card, .record-card"
+      );
+      if (!hoverTarget) return;
+
+      playConfiguredSound(settingsRef.current, SOUND_PATHS.hoverGlow, 0.16, { cooldownMs: 900 });
+    }
+
+    document.addEventListener("pointerdown", handlePointerDown, { capture: true });
+    document.addEventListener("pointerover", handlePointerOver, { capture: true });
+
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown, { capture: true });
+      document.removeEventListener("pointerover", handlePointerOver, { capture: true });
+    };
+  }, []);
+
+  useEffect(() => {
+    const shouldPlayAmbient =
+      settings.soundEnabled && settings.ambientEnabled && introState === "ready" && lifeViewMode === "map";
+
+    if (!shouldPlayAmbient) {
+      stopAudioElement(ambientAudioRef.current);
+      ambientAudioRef.current = null;
+      return;
+    }
+
+    if (!ambientAudioRef.current) {
+      ambientAudioRef.current = new Audio(SOUND_PATHS.ambientSpace);
+      ambientAudioRef.current.loop = true;
+      ambientAudioRef.current.preload = "auto";
+    }
+
+    ambientAudioRef.current.volume = clampVolume(settings.ambientVolume * 0.22);
+    ambientAudioRef.current.play().catch(() => {
+      // User-gesture audio policies may block ambience until the first interaction.
+    });
+  }, [introState, lifeViewMode, settings.ambientEnabled, settings.ambientVolume, settings.soundEnabled]);
 
   useEffect(() => {
     saveRecordTags(recordTags);
@@ -860,8 +932,17 @@ function App() {
   }, [maxTimelineTravelPage]);
 
   function playAppSound(path: string, volume = 1) {
-    if (!settings.soundEnabled) return;
-    playSound(path, settings.soundVolume * volume);
+    playConfiguredSound(settings, path, volume);
+  }
+
+  function finishIntro() {
+    if (introTimer.current) {
+      window.clearTimeout(introTimer.current);
+      introTimer.current = null;
+    }
+    stopAudioElement(introBirthAudioRef.current);
+    introBirthAudioRef.current = null;
+    setIntroState("ready");
   }
 
   function showTemporaryStatus(message: string, duration = 3600) {
@@ -877,7 +958,6 @@ function App() {
       drillTimer.current = null;
     }
 
-    hasPlayedIntroLineSoundRef.current = false;
     setIsSettingsOpen(false);
     setIsFilterOpen(false);
     setIsEventPanelOpen(false);
@@ -922,14 +1002,12 @@ function App() {
       introTimer.current = null;
     }
 
-    if (introLineSoundTimer.current) {
-      window.clearTimeout(introLineSoundTimer.current);
-      introLineSoundTimer.current = null;
-    }
-
     analysisRunRef.current += 1;
     scannedFoldersRef.current = [];
-    hasPlayedIntroLineSoundRef.current = false;
+    stopAudioElement(introBirthAudioRef.current);
+    stopAudioElement(ambientAudioRef.current);
+    introBirthAudioRef.current = null;
+    ambientAudioRef.current = null;
     previewUrlCache.clear();
     clearLocalLifeData();
 
@@ -1219,7 +1297,7 @@ function App() {
   }
 
   function selectPoint(point: TimelinePoint) {
-    playAppSound(SOUND_PATHS.timelineClick, 0.52);
+    playAppSound(SOUND_PATHS.timelineSelect, 0.42);
     setBackDestination(null);
 
     if (point.isUnknown) {
@@ -1255,7 +1333,7 @@ function App() {
 
   function openEventDate(event: LifeEvent) {
     if (!isFullDate(event.date)) return;
-    playAppSound(SOUND_PATHS.timelineClick, 0.48);
+    playAppSound(SOUND_PATHS.timelineSelect, 0.38);
     setBackDestination("home");
 
     if (drillTimer.current) {
@@ -1358,6 +1436,7 @@ function App() {
   }
 
   function moveTimelineTravelPage(offset: number) {
+    playAppSound(SOUND_PATHS.timelineMove, 0.46);
     setTimelineTravelPage((currentPage) => Math.max(0, Math.min(maxTimelineTravelPage, currentPage + offset)));
   }
 
@@ -1739,6 +1818,7 @@ function App() {
           onClearScanLog={() => setScanLog([])}
           onReplayIntro={replayIntroFromStart}
           onResetApp={resetLifeLineToFirstRun}
+          onTestSound={(path, volume) => playAppSound(path, volume)}
         />
       ) : null}
 
@@ -1967,7 +2047,7 @@ function App() {
       </section>
     </main>
     {introState === "intro" && profile ? (
-      <BirthIntro profile={profile} birthOffset={introBirthOffset} onSkip={() => setIntroState("ready")} />
+      <BirthIntro profile={profile} birthOffset={introBirthOffset} onSkip={finishIntro} />
     ) : null}
     </>
   );
@@ -2038,6 +2118,22 @@ function BirthIntro({
       <button type="button" className="intro-skip" onClick={onSkip}>
         건너뛰기
       </button>
+      <div className="star-tunnel" aria-hidden="true">
+        {Array.from({ length: 28 }).map((_, index) => (
+          <span
+            key={index}
+            style={
+              {
+                "--star-top": `${18 + ((index * 19) % 64)}%`,
+                "--star-left": `${14 + ((index * 31) % 74)}%`,
+                "--star-delay": `${820 + index * 180}ms`,
+                "--star-drift-x": `${((index % 7) - 3) * 18}px`,
+                "--star-drift-y": `${((index % 5) - 2) * 14}px`
+              } as CSSProperties
+            }
+          />
+        ))}
+      </div>
       <section className="birth-intro">
         <span className="origin-travel-point" aria-hidden="true" />
         <div className="birth-singularity">
@@ -2652,7 +2748,8 @@ function SettingsPanel({
   onOpenItem,
   onClearScanLog,
   onReplayIntro,
-  onResetApp
+  onResetApp,
+  onTestSound
 }: {
   settings: AppSettings;
   items: ArchiveItem[];
@@ -2671,6 +2768,7 @@ function SettingsPanel({
   onClearScanLog: () => void;
   onReplayIntro: () => void;
   onResetApp: () => void;
+  onTestSound: (path: string, volume?: number) => void;
 }) {
   const allTags = getAllTags(recordTags);
   const [diaryPatternText, setDiaryPatternText] = useState(settings.diaryPatterns.join("\n"));
@@ -2741,6 +2839,46 @@ function SettingsPanel({
                 onChange={(event) => onSettingsChange({ soundVolume: Number(event.target.value) })}
               />
             </label>
+            <label className="tool-check">
+              <input
+                type="checkbox"
+                checked={settings.introSoundEnabled}
+                onChange={(event) => onSettingsChange({ introSoundEnabled: event.target.checked })}
+              />
+              인트로 사운드
+            </label>
+            <label className="tool-check">
+              <input
+                type="checkbox"
+                checked={settings.hoverSoundEnabled}
+                onChange={(event) => onSettingsChange({ hoverSoundEnabled: event.target.checked })}
+              />
+              Hover 잔향
+            </label>
+            <label className="tool-check">
+              <input
+                type="checkbox"
+                checked={settings.ambientEnabled}
+                onChange={(event) => onSettingsChange({ ambientEnabled: event.target.checked })}
+              />
+              생애지도 ambience
+            </label>
+            <label>
+              Ambience 볼륨
+              <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.05"
+                value={settings.ambientVolume}
+                onChange={(event) => onSettingsChange({ ambientVolume: Number(event.target.value) })}
+              />
+            </label>
+            <div className="tool-actions">
+              <button type="button" onClick={() => onTestSound(SOUND_PATHS.timelineClick, 0.34)}>클릭음 테스트</button>
+              <button type="button" onClick={() => onTestSound(SOUND_PATHS.timelineSelect, 0.42)}>선택음 테스트</button>
+              <button type="button" onClick={() => onTestSound(SOUND_PATHS.timelineMove, 0.46)}>이동음 테스트</button>
+            </div>
             <label className="tool-check">
               <input
                 type="checkbox"
@@ -4920,10 +5058,17 @@ function normalizeAppSettings(settings?: Partial<AppSettings>): AppSettings {
     : legacySettings?.reduceMotion
       ? "reduced"
       : getPreferredMotionLevel();
+  const mergedSettings = { ...DEFAULT_SETTINGS, ...(settings ?? {}) };
 
   return {
-    ...DEFAULT_SETTINGS,
-    ...(settings ?? {}),
+    ...mergedSettings,
+    soundEnabled: Boolean(mergedSettings.soundEnabled),
+    soundVolume: clampVolume(mergedSettings.soundVolume),
+    ambientEnabled: Boolean(mergedSettings.ambientEnabled),
+    ambientVolume: clampVolume(mergedSettings.ambientVolume),
+    introSoundEnabled: Boolean(mergedSettings.introSoundEnabled),
+    hoverSoundEnabled: Boolean(mergedSettings.hoverSoundEnabled),
+    showIntroOnLaunch: Boolean(mergedSettings.showIntroOnLaunch),
     motionLevel,
     diaryPatterns: Array.isArray(diaryPatterns) && diaryPatterns.length > 0
       ? diaryPatterns
@@ -5457,12 +5602,49 @@ function rememberPreviewUrl(path: string, url: string) {
   }
 }
 
-function playSound(path: string, volume = 0.3) {
+type SoundOptions = {
+  cooldownMs?: number;
+  restart?: boolean;
+};
+
+function playSound(path: string, volume = 0.3, options: SoundOptions = {}) {
+  return playRawSound(path, volume, options);
+}
+
+function playConfiguredSound(settings: AppSettings, path: string, volume = 1, options: SoundOptions = {}) {
+  if (!settings.soundEnabled) return null;
+  if (path === SOUND_PATHS.hoverGlow && !settings.hoverSoundEnabled) return null;
+  return playRawSound(path, settings.soundVolume * volume, options);
+}
+
+function playRawSound(path: string, volume = 0.3, options: SoundOptions = {}) {
+  const now = Date.now();
+  const cooldownMs = options.cooldownMs ?? 80;
+  const lastPlayedAt = soundCooldowns.get(path) ?? 0;
+  if (!options.restart && now - lastPlayedAt < cooldownMs) return null;
+  soundCooldowns.set(path, now);
+
   const audio = new Audio(path);
-  audio.volume = volume;
+  audio.preload = "auto";
+  audio.volume = clampVolume(volume);
   audio.play().catch(() => {
     // Some webviews block autoplay until the first user gesture. The app should stay quiet, not fail.
   });
+  return audio;
+}
+
+function stopAudioElement(audio: HTMLAudioElement | null) {
+  if (!audio) return;
+  try {
+    audio.pause();
+    audio.currentTime = 0;
+  } catch {
+    // Audio cleanup should never block the archive UI.
+  }
+}
+
+function clampVolume(value: number) {
+  return Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0));
 }
 
 function buildPoints(items: ArchiveItem[], mode: TimelineMode, birthDate?: string, anchorDates: string[] = []): TimelinePoint[] {

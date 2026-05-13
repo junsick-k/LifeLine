@@ -83,7 +83,7 @@ button {
 .intro-playing .timeline-meta,
 .intro-playing .status-line {
   opacity: 0;
-  animation: mainChromeReveal 760ms 3140ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: mainChromeReveal 900ms 10400ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .intro-playing .timeline-wrap.zoom-forward,
@@ -106,7 +106,7 @@ button {
   background:
     radial-gradient(circle at 50% 50%, rgba(248, 232, 198, 0.08), transparent 14rem),
     rgba(3, 4, 6, 0.2);
-  animation: introOverlayRelease 1500ms 2680ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: introOverlayRelease 1800ms 9600ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .profile-card {
@@ -191,7 +191,7 @@ button {
     radial-gradient(circle at 50% 50%, rgba(228, 179, 99, 0.18), transparent 17rem);
   filter: blur(3px);
   opacity: 0;
-  animation: universeWake 3200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: universeWake 11200ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .star-tunnel {
@@ -212,7 +212,7 @@ button {
   background: rgba(248, 232, 198, 0.86);
   box-shadow: 0 0 12px rgba(248, 232, 198, 0.72);
   opacity: 0;
-  animation: starRush 2600ms var(--star-delay) cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: starRush 5400ms var(--star-delay) cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .birth-intro {
@@ -254,21 +254,21 @@ button {
   box-shadow:
     0 0 18px #f8e8c6,
     0 0 64px rgba(228, 179, 99, 0.8);
-  animation: originPointToLine 3300ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: originPointToLine 9800ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .birth-singularity i {
   width: 62px;
   height: 62px;
   border: 1px solid rgba(228, 179, 99, 0.42);
-  animation: originVortexRing 1550ms 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: originVortexRing 5200ms 500ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .birth-singularity b {
   width: 150px;
   height: 150px;
   border: 1px solid rgba(185, 230, 162, 0.18);
-  animation: originVortexRing 1750ms 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: originVortexRing 6200ms 900ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .birth-intro h1 {
@@ -278,7 +278,7 @@ button {
   max-width: none;
   font-size: clamp(2.2rem, 6vw, 5rem);
   transform: translateX(-50%);
-  animation: originText 3100ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: originText 8600ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .birth-intro .kicker,
@@ -286,7 +286,7 @@ button {
   position: fixed;
   left: 50%;
   transform: translateX(-50%);
-  animation: originText 3100ms 80ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: originText 8600ms 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .birth-intro .kicker {
@@ -319,7 +319,7 @@ button {
   opacity: 0;
   transform: scaleX(0);
   transform-origin: left center;
-  animation: originLineUnfurl 1500ms 1960ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: originLineUnfurl 2200ms 7600ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .birth-line i {
@@ -336,7 +336,7 @@ button {
     0 0 92px rgba(228, 179, 99, 0.5);
   opacity: 0;
   transform: translate(-50%, -50%) scale(0.3);
-  animation: originAnchorGlow 1200ms 1840ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: originAnchorGlow 1800ms 7200ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .intro-skip {
@@ -2472,17 +2472,17 @@ h2 {
 }
 
 .intro-playing .timeline-wrap[data-mode="year"] .horizon-line::before {
-  animation: originLineUnfurl 1500ms 1960ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: originLineUnfurl 2200ms 7600ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .intro-playing .timeline-wrap[data-mode="year"] .horizon-line::after,
 .intro-playing .timeline-wrap[data-mode="year"] .horizon-glow {
-  animation: mainGlowSettle 1180ms 2360ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: mainGlowSettle 1400ms 8300ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .intro-playing .present-label {
   opacity: 0;
-  animation: mainChromeReveal 520ms 3060ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: mainChromeReveal 640ms 10200ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .horizon-glow {
@@ -2928,7 +2928,7 @@ h2 {
 }
 
 .intro-playing .event-branch {
-  animation-delay: calc(3560ms + var(--event-index, 0) * 52ms);
+  animation-delay: calc(9800ms + var(--event-index, 0) * 52ms);
 }
 
 .event-branch[data-side="up"] {
@@ -3158,7 +3158,7 @@ h2 {
 }
 
 .intro-playing .timeline-wrap[data-mode="year"] .time-signal[data-birth="true"] {
-  animation: birthPointHandoff 900ms 2060ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: birthPointHandoff 900ms 7800ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .ready-main .timeline-wrap[data-mode="year"] .time-signal[data-birth="true"] {
@@ -3166,11 +3166,11 @@ h2 {
 }
 
 .intro-playing .timeline-wrap[data-mode="year"] .time-signal:not([data-birth="true"]) {
-  animation-delay: calc(2520ms + var(--signal-index, 0) * 44ms);
+  animation-delay: calc(8800ms + var(--signal-index, 0) * 52ms);
 }
 
 .intro-playing .timeline-wrap[data-mode="year"] .time-signal:not([data-birth="true"]) .signal-stem {
-  animation: branchGrow 880ms calc(2740ms + var(--signal-index, 0) * 46ms) cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: branchGrow 880ms calc(9000ms + var(--signal-index, 0) * 52ms) cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 @keyframes timelineZoomForward {
