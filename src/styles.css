@@ -837,6 +837,13 @@ h2 {
   overflow: auto;
 }
 
+.direct-import-list {
+  display: grid;
+  gap: 8px;
+  max-height: 260px;
+  overflow: auto;
+}
+
 .tool-result-list button {
   display: grid;
   gap: 4px;
@@ -859,6 +866,44 @@ h2 {
   background: rgba(0, 0, 0, 0.16);
 }
 
+.direct-import-list article,
+.import-freshness-grid article {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  border: 1px solid rgba(228, 179, 99, 0.1);
+  border-radius: 16px;
+  padding: 11px 12px;
+  background: rgba(0, 0, 0, 0.16);
+}
+
+.direct-import-list article div,
+.import-freshness-grid article div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.direct-import-list b,
+.import-freshness-grid b {
+  overflow: hidden;
+  color: #f8e8c6;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.direct-import-list span,
+.direct-import-list small,
+.import-freshness-grid span,
+.import-freshness-grid small {
+  overflow: hidden;
+  color: rgba(239, 247, 232, 0.5);
+  font-size: 0.78rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .removed-record-list article div {
   display: grid;
   gap: 3px;
@@ -879,6 +924,29 @@ h2 {
   color: #f8e8c6;
   background: rgba(228, 179, 99, 0.08);
   font-weight: 900;
+}
+
+.direct-import-list button,
+.import-freshness-grid button {
+  border: 1px solid rgba(228, 179, 99, 0.16);
+  border-radius: 999px;
+  padding: 8px 11px;
+  color: #f8e8c6;
+  background: rgba(228, 179, 99, 0.08);
+  font-weight: 900;
+}
+
+.direct-import-card,
+.import-freshness-card {
+  background:
+    radial-gradient(circle at 8% 10%, rgba(131, 220, 154, 0.06), transparent 34%),
+    rgba(255, 255, 255, 0.035);
+}
+
+.import-freshness-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
 }
 
 .bookmark-category-card {
@@ -923,6 +991,86 @@ h2 {
   height: 36px;
   padding: 4px;
   border-radius: 12px;
+}
+
+.bookmark-category-select {
+  position: relative;
+  min-width: 0;
+}
+
+.bookmark-category-select-button {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 1px solid color-mix(in srgb, var(--category-color, #e4b363) 28%, rgba(228, 179, 99, 0.12));
+  border-radius: 999px;
+  padding: 10px 13px;
+  color: #f7ffe9;
+  background:
+    radial-gradient(circle at 0% 50%, color-mix(in srgb, var(--category-color, #e4b363) 12%, transparent), transparent 60%),
+    rgba(255, 255, 255, 0.055);
+  outline: none;
+}
+
+.bookmark-category-select-button span:nth-child(2) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bookmark-category-select-button small {
+  color: color-mix(in srgb, var(--category-color, #e4b363) 58%, rgba(248, 232, 198, 0.72));
+  font-weight: 950;
+}
+
+.bookmark-category-select-button:hover,
+.bookmark-category-select-button:focus-visible {
+  border-color: color-mix(in srgb, var(--category-color, #e4b363) 52%, rgba(228, 179, 99, 0.24));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--category-color, #e4b363) 10%, transparent);
+}
+
+.bookmark-category-select-menu {
+  position: absolute;
+  right: 0;
+  left: 0;
+  z-index: 80;
+  display: grid;
+  gap: 5px;
+  margin-top: 7px;
+  border: 1px solid rgba(228, 179, 99, 0.16);
+  border-radius: 18px;
+  padding: 7px;
+  background:
+    radial-gradient(circle at 10% 0%, rgba(228, 179, 99, 0.12), transparent 14rem),
+    rgba(8, 13, 10, 0.94);
+  box-shadow: 0 18px 56px rgba(0, 0, 0, 0.42);
+  backdrop-filter: blur(18px);
+}
+
+.bookmark-category-select-menu button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  border-radius: 13px;
+  padding: 9px 10px;
+  color: rgba(239, 247, 232, 0.72);
+  background: transparent;
+  text-align: left;
+  font-weight: 900;
+}
+
+.bookmark-category-select-menu button:hover,
+.bookmark-category-select-menu button.active {
+  color: #f8e8c6;
+  background:
+    radial-gradient(circle at 0% 50%, color-mix(in srgb, var(--category-color, #e4b363) 14%, transparent), transparent 64%),
+    rgba(255, 255, 255, 0.055);
 }
 
 .supported-format-list {
@@ -1408,6 +1556,18 @@ h2 {
   box-shadow: 0 0 20px rgba(127, 141, 163, 0.4);
 }
 
+.direct-import-meter {
+  border-color: rgba(131, 220, 154, 0.18);
+  background:
+    radial-gradient(circle at 10% 0%, rgba(131, 220, 154, 0.1), transparent 18rem),
+    rgba(5, 12, 8, 0.62);
+}
+
+.direct-import-meter .progress-track span {
+  background: linear-gradient(90deg, #83dc9a, #f0c878);
+  box-shadow: 0 0 20px rgba(131, 220, 154, 0.36);
+}
+
 .path-actions button:disabled {
   cursor: wait;
   opacity: 0.65;
@@ -1883,10 +2043,10 @@ h2 {
   position: absolute;
   z-index: 22;
   left: 50%;
-  top: 50%;
+  top: calc(50% - 72px);
   width: calc(100vw - clamp(32px, 7vw, 120px));
   max-width: 1840px;
-  height: clamp(270px, 42vh, 450px);
+  height: clamp(118px, 20vh, 210px);
   pointer-events: none;
   transform: translate(-50%, -50%);
 }
@@ -1895,8 +2055,8 @@ h2 {
   position: absolute;
   top: 50%;
   display: grid;
-  width: clamp(52px, 6vw, 86px);
-  height: clamp(150px, 30vh, 260px);
+  width: clamp(42px, 4.8vw, 64px);
+  height: clamp(76px, 15vh, 132px);
   place-items: center;
   border: 0;
   border-radius: 999px;
@@ -4749,6 +4909,34 @@ h2 {
 .life-event-edit-form input:focus,
 .life-event-edit-form select:focus {
   border-color: rgba(228, 179, 99, 0.38);
+}
+
+.life-event-form .bookmark-category-select-button,
+.life-event-edit-form .bookmark-category-select-button {
+  border: 1px solid color-mix(in srgb, var(--category-color, #e4b363) 28%, rgba(228, 179, 99, 0.12));
+  padding: 10px 13px;
+  color: #f7ffe9;
+  background:
+    radial-gradient(circle at 0% 50%, color-mix(in srgb, var(--category-color, #e4b363) 12%, transparent), transparent 60%),
+    rgba(255, 255, 255, 0.055);
+}
+
+.life-event-form .bookmark-category-select-menu button,
+.life-event-edit-form .bookmark-category-select-menu button {
+  border: 0;
+  padding: 9px 10px;
+  color: rgba(239, 247, 232, 0.72);
+  background: transparent;
+}
+
+.life-event-form .bookmark-category-select-menu button:hover,
+.life-event-form .bookmark-category-select-menu button.active,
+.life-event-edit-form .bookmark-category-select-menu button:hover,
+.life-event-edit-form .bookmark-category-select-menu button.active {
+  color: #f8e8c6;
+  background:
+    radial-gradient(circle at 0% 50%, color-mix(in srgb, var(--category-color, #e4b363) 14%, transparent), transparent 64%),
+    rgba(255, 255, 255, 0.055);
 }
 
 .life-event-form button,

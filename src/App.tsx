@@ -149,6 +149,7 @@ type BackupPayload = {
   scanLog: ScanLogEntry[];
   recordTags: RecordTagMap;
   removedRecords: RemovedRecordBatch[];
+  directImports?: DirectImportRecord[];
 };
 
 type RecordTagMap = Record<string, string[]>;
@@ -157,6 +158,45 @@ type RemovedRecordBatch = {
   id: string;
   removedAt: string;
   items: ArchiveItem[];
+};
+
+type DirectImportRecord = {
+  id: string;
+  addedAt: string;
+  title: string;
+  sourceType: "direct_add" | "calendar_ics";
+  formatId: string;
+  mode: "file" | "directory" | "calendar";
+  sourcePaths: string[];
+  itemPaths: string[];
+  itemCount: number;
+  addedCount: number;
+  skippedCount: number;
+  errorCount: number;
+};
+
+type DirectImportProgress = {
+  title: string;
+  total: number;
+  processed: number;
+  currentPath: string;
+  addedCount: number;
+  skippedCount: number;
+  errorCount: number;
+  isComplete: boolean;
+};
+
+type ImportFreshnessItem = {
+  id: string;
+  label: string;
+  count: number;
+  oldest: string | null;
+  latest: string | null;
+  lastImportedAt: string | null;
+  lastSource: string | null;
+  recentAddedCount: number;
+  unknownCount: number;
+  format: SupportedFileFormat | "calendar" | "unknown" | null;
 };
 
 type DuplicateGroup = {
@@ -372,6 +412,7 @@ const LIFE_SETTINGS_STORAGE_KEY = "lifeline-settings";
 const LIFE_SCAN_LOG_STORAGE_KEY = "lifeline-scan-log";
 const LIFE_RECORD_TAGS_STORAGE_KEY = "lifeline-record-tags";
 const LIFE_REMOVED_RECORDS_STORAGE_KEY = "lifeline-removed-records";
+const LIFE_DIRECT_IMPORTS_STORAGE_KEY = "lifeline-direct-imports";
 const INTRO_DURATION_MS = 11200;
 const DEFAULT_DIARY_PATTERNS = ["diary", "journal", "haema", "일기", "yyyy-mm", "yyyymm", "yy-mm-dd"];
 const DEFAULT_BOOKMARK_CATEGORY_ID = "other";
@@ -698,6 +739,8 @@ function App() {
   const [scanLog, setScanLog] = useState<ScanLogEntry[]>(() => loadScanLog());
   const [recordTags, setRecordTags] = useState<RecordTagMap>(() => loadRecordTags());
   const [removedRecords, setRemovedRecords] = useState<RemovedRecordBatch[]>(() => loadRemovedRecords());
+  const [directImports, setDirectImports] = useState<DirectImportRecord[]>(() => loadDirectImports());
+  const [directImportProgress, setDirectImportProgress] = useState<DirectImportProgress | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchHits, setSearchHits] = useState<ArchiveSearchHit[]>([]);
   const [isSearchLoading, setIsSearchLoading] = useState(false);
@@ -720,6 +763,7 @@ function App() {
   const settingsRef = useRef(settings);
   const lastHoverSoundTargetRef = useRef<Element | null>(null);
   const lastHoverSoundAtRef = useRef(0);
+  const timelineReturnPageRef = useRef(0);
 
   useEffect(() => {
     settingsRef.current = settings;
@@ -942,6 +986,10 @@ function App() {
   }, [removedRecords]);
 
   useEffect(() => {
+    saveDirectImports(directImports);
+  }, [directImports]);
+
+  useEffect(() => {
     if (!status || isScanning) return;
 
     const timer = window.setTimeout(() => {
@@ -1089,6 +1137,10 @@ function App() {
   const isLifeMapMode = lifeViewMode === "map" && mode === "year" && timelineView === "line";
   const shouldShowPresentLabel = !isExpandedYearTimeline || timelineTravelPage >= maxTimelineTravelPage;
 
+  function restoreTimelineTravelPage() {
+    setTimelineTravelPage(Math.min(timelineReturnPageRef.current, maxTimelineTravelPage));
+  }
+
   useEffect(() => {
     setTimelineTravelPage((currentPage) => Math.min(currentPage, maxTimelineTravelPage));
   }, [maxTimelineTravelPage]);
@@ -1228,6 +1280,8 @@ function App() {
     setScanLog([]);
     setRecordTags({});
     setRemovedRecords([]);
+    setDirectImports([]);
+    setDirectImportProgress(null);
     setSearchQuery("");
     setSearchHits([]);
     setQuickSearchQuery("");
@@ -1341,6 +1395,57 @@ function App() {
     setRemovedRecords([]);
     persistArchiveState(scannedFoldersRef.current, nextItems);
     showTemporaryStatus(`최근 제거한 기록 ${restoreItems.length.toLocaleString()}개를 모두 복구했습니다.`);
+  }
+
+  function removeDirectImportRecord(importId: string) {
+    const importRecord = directImports.find((record) => record.id === importId);
+    if (!importRecord) return;
+
+    const sourceSet = new Set(importRecord.sourcePaths);
+    const pathSet = new Set(importRecord.itemPaths);
+    const removedItems = items.filter((item) => sourceSet.has(item.source_path) || pathSet.has(item.path));
+
+    if (removedItems.length === 0) {
+      setDirectImports((currentImports) => currentImports.filter((record) => record.id !== importId));
+      showTemporaryStatus("이미 LifeLine에서 제거된 직접 추가 기록입니다.");
+      return;
+    }
+
+    if (
+      !window.confirm(
+        `직접 추가한 기록 ${removedItems.length.toLocaleString()}개를 LifeLine에서만 제거할까요?\n원본 파일은 삭제되지 않습니다.`
+      )
+    ) {
+      return;
+    }
+
+    const nextItems = items.filter((item) => !removedItems.some((removedItem) => removedItem.path === item.path));
+    const removedSourcePaths = new Set(removedItems.map((item) => item.source_path));
+
+    setItems(nextItems);
+    setRemovedRecords((currentBatches) => [
+      {
+        id: `removed-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        removedAt: new Date().toISOString(),
+        items: removedItems
+      },
+      ...currentBatches
+    ].slice(0, 60));
+    setRecordTags((currentTags) => {
+      const nextTags = { ...currentTags };
+      removedItems.forEach((item) => delete nextTags[getRecordKey(item)]);
+      return nextTags;
+    });
+    setDirectImports((currentImports) => currentImports.filter((record) => record.id !== importId));
+    setSelectedPoint((currentPoint) => {
+      if (!currentPoint) return currentPoint;
+      const remainingItems = currentPoint.items.filter((item) => !removedSourcePaths.has(item.source_path));
+      if (remainingItems.length === 0) return null;
+      if (currentPoint.isUnknown) return buildUnknownPoint(remainingItems);
+      return buildDatePoint(currentPoint.id, remainingItems, profile?.birthDate);
+    });
+    persistArchiveState(scannedFoldersRef.current, nextItems);
+    showTemporaryStatus(`직접 추가한 기록 ${removedItems.length.toLocaleString()}개를 LifeLine에서만 제거했습니다.`);
   }
 
   function classifyUnknownItem(item: ArchiveItem, nextKind: ArchiveKind, nextDate: string) {
@@ -1509,6 +1614,7 @@ function App() {
   function selectPoint(point: TimelinePoint) {
     playAppSound(SOUND_PATHS.timelineSelect, 0.42);
     setBackDestination(null);
+    timelineReturnPageRef.current = timelineTravelPage;
 
     if (point.isUnknown) {
       setSelectedPoint(point);
@@ -1594,6 +1700,7 @@ function App() {
         setTimelineView("line");
         setSelectedYear(null);
         setSelectedMonth(null);
+        restoreTimelineTravelPage();
       }
       return;
     }
@@ -1605,6 +1712,7 @@ function App() {
       setTimelineView("line");
       setSelectedYear(null);
       setSelectedMonth(null);
+      restoreTimelineTravelPage();
       return;
     }
 
@@ -1619,6 +1727,7 @@ function App() {
       setMode("year");
       setTimelineView("line");
       setSelectedYear(null);
+      restoreTimelineTravelPage();
     }
   }
 
@@ -1887,7 +1996,8 @@ function App() {
       settings: sanitizeSettingsForBackup(settings),
       scanLog,
       recordTags,
-      removedRecords
+      removedRecords,
+      directImports
     };
 
     await invoke("write_text_file", {
@@ -1925,6 +2035,7 @@ function App() {
     setScanLog(backup.scanLog ?? []);
     setRecordTags(backup.recordTags ?? {});
     setRemovedRecords(normalizeRemovedRecords(backup.removedRecords ?? []));
+    setDirectImports(normalizeDirectImports(backup.directImports ?? []));
 
     if (backup.profile) {
       setProfile(backup.profile);
@@ -1950,26 +2061,88 @@ function App() {
 
     if (typeof selected !== "string") return;
 
+    const previousPaths = new Set(items.map((item) => item.path));
+    setDirectImportProgress({
+      title: "네이버 캘린더",
+      total: 1,
+      processed: 0,
+      currentPath: selected,
+      addedCount: 0,
+      skippedCount: 0,
+      errorCount: 0,
+      isComplete: false
+    });
+
     try {
       const calendarText = await invoke<string>("read_text_file", { path: selected });
       const calendarItems = parseIcsCalendarItems(calendarText, selected);
 
       if (calendarItems.length === 0) {
+        setDirectImportProgress({
+          title: "네이버 캘린더",
+          total: 1,
+          processed: 1,
+          currentPath: selected,
+          addedCount: 0,
+          skippedCount: 0,
+          errorCount: 0,
+          isComplete: true
+        });
         setStatus("가져올 수 있는 일정이 없습니다.");
+        window.setTimeout(() => setDirectImportProgress(null), 2600);
         return;
       }
 
       const nextItems = mergeArchiveItems(items, calendarItems);
+      const importedItems = nextItems.filter((item) => !previousPaths.has(item.path) && item.source_path === selected);
       const addedCount = Math.max(0, nextItems.length - items.length);
       setItems(nextItems);
       await persistArchiveState(scannedFolders, nextItems);
+      if (importedItems.length > 0) {
+        setDirectImports((currentImports) => [
+          createDirectImportRecord({
+            title: "네이버 캘린더",
+            formatId: "calendar",
+            sourceType: "calendar_ics",
+            mode: "calendar",
+            sourcePaths: [selected],
+            items: importedItems,
+            addedCount,
+            skippedCount: Math.max(0, calendarItems.length - addedCount),
+            errorCount: 0
+          }),
+          ...currentImports
+        ].slice(0, 80));
+      }
+      setDirectImportProgress({
+        title: "네이버 캘린더",
+        total: 1,
+        processed: 1,
+        currentPath: selected,
+        addedCount,
+        skippedCount: Math.max(0, calendarItems.length - addedCount),
+        errorCount: 0,
+        isComplete: true
+      });
       setStatus(
         addedCount === 0
           ? "이미 가져온 캘린더 일정입니다."
           : `캘린더 일정 ${addedCount.toLocaleString()}개를 LifeLine에 가져왔습니다.`
       );
+      window.setTimeout(() => setDirectImportProgress(null), 2600);
     } catch (error) {
+      setDirectImportProgress({
+        title: "네이버 캘린더",
+        total: 1,
+        processed: 1,
+        currentPath: selected,
+        addedCount: 0,
+        skippedCount: 0,
+        errorCount: 1,
+        isComplete: true
+      });
       setStatus(error instanceof Error ? error.message : String(error));
+      window.setTimeout(() => setDirectImportProgress(null), 3200);
     }
   }
 
@@ -1985,8 +2158,19 @@ function App() {
     if (paths.length === 0) return;
 
     setStatus(`${format.title} ${mode === "directory" ? "폴더" : "파일"}을 추가하는 중입니다.`);
+    setDirectImportProgress({
+      title: format.title,
+      total: paths.length,
+      processed: 0,
+      currentPath: paths[0] ?? "",
+      addedCount: 0,
+      skippedCount: 0,
+      errorCount: 0,
+      isComplete: false
+    });
 
     try {
+      const previousPaths = new Set(items.map((item) => item.path));
       const result = await invoke<ScanResult>("scan_files", {
         paths,
         diaryPatterns: settings.diaryPatterns,
@@ -1997,9 +2181,27 @@ function App() {
       const nextItems = mergeArchiveItems(items, scannedItems);
       const addedCount = Math.max(0, nextItems.length - items.length);
       const skippedCount = Math.max(0, scannedItems.length - addedCount);
+      const errorCount = result.log.filter((entry) => entry.status === "failed").length;
+      const importedItems = nextItems.filter((item) => !previousPaths.has(item.path) && scannedItems.some((scannedItem) => scannedItem.path === item.path));
 
       setItems(nextItems);
       setScanLog((currentLog) => [...result.log, ...currentLog].slice(0, 500));
+      if (importedItems.length > 0) {
+        setDirectImports((currentImports) => [
+          createDirectImportRecord({
+            title: format.title,
+            formatId: format.id,
+            sourceType: "direct_add",
+            mode,
+            sourcePaths: paths,
+            items: importedItems,
+            addedCount,
+            skippedCount,
+            errorCount
+          }),
+          ...currentImports
+        ].slice(0, 80));
+      }
       setFilter(EMPTY_FILTER);
       setSearchQuery("");
       setSearchHits([]);
@@ -2015,14 +2217,36 @@ function App() {
       setBackDestination(null);
       await persistArchiveState(scannedFoldersRef.current, nextItems);
       startDiaryAnalysis(scannedItems);
+      setDirectImportProgress({
+        title: format.title,
+        total: paths.length,
+        processed: paths.length,
+        currentPath: paths[paths.length - 1] ?? "",
+        addedCount,
+        skippedCount,
+        errorCount,
+        isComplete: true
+      });
 
       showTemporaryStatus(
         addedCount === 0
           ? `${format.title}에서 새로 추가된 기록이 없습니다.${skippedCount > 0 ? ` 중복으로 보이는 기록 ${skippedCount.toLocaleString()}개는 건너뛰었습니다.` : ""}`
           : `${format.title} 기록 ${addedCount.toLocaleString()}개를 추가했습니다.${pendingDiaryCount > 0 ? ` PDF 일기 ${pendingDiaryCount.toLocaleString()}개는 이어서 분석합니다.` : ""}`
       );
+      window.setTimeout(() => setDirectImportProgress(null), 2600);
     } catch (error) {
+      setDirectImportProgress({
+        title: format.title,
+        total: paths.length,
+        processed: paths.length,
+        currentPath: paths[paths.length - 1] ?? "",
+        addedCount: 0,
+        skippedCount: 0,
+        errorCount: 1,
+        isComplete: true
+      });
       setStatus(error instanceof Error ? error.message : String(error));
+      window.setTimeout(() => setDirectImportProgress(null), 3200);
     }
   }
 
@@ -2130,6 +2354,7 @@ function App() {
 
         {isScanning ? <ProgressMeter progress={scanProgress} /> : null}
         {!isScanning && analysisProgress ? <AnalysisMeter progress={analysisProgress} /> : null}
+        {!isScanning && !analysisProgress && directImportProgress ? <DirectImportMeter progress={directImportProgress} /> : null}
       </header>
 
       {isFilterOpen ? (
@@ -2174,6 +2399,7 @@ function App() {
           duplicateGroups={duplicateGroups}
           recordTags={recordTags}
           removedRecords={removedRecords}
+          directImports={directImports}
           eventCategories={eventCategories}
           events={lifeEvents}
           onClose={() => setIsSettingsOpen(false)}
@@ -2190,6 +2416,7 @@ function App() {
           onClearScanLog={() => setScanLog([])}
           onRestoreRemovedBatch={restoreRemovedBatch}
           onRestoreAllRemovedRecords={restoreAllRemovedRecords}
+          onRemoveDirectImport={removeDirectImportRecord}
           onReplayIntro={replayIntroFromStart}
           onResetApp={resetLifeLineToFirstRun}
           onTestSound={(path, volume) => playAppSound(path, volume)}
@@ -3296,6 +3523,7 @@ function SettingsPanel({
   duplicateGroups,
   recordTags,
   removedRecords,
+  directImports,
   eventCategories,
   events,
   onClose,
@@ -3312,6 +3540,7 @@ function SettingsPanel({
   onClearScanLog,
   onRestoreRemovedBatch,
   onRestoreAllRemovedRecords,
+  onRemoveDirectImport,
   onReplayIntro,
   onResetApp,
   onTestSound
@@ -3323,6 +3552,7 @@ function SettingsPanel({
   duplicateGroups: DuplicateGroup[];
   recordTags: RecordTagMap;
   removedRecords: RemovedRecordBatch[];
+  directImports: DirectImportRecord[];
   eventCategories: BookmarkCategory[];
   events: LifeEvent[];
   onClose: () => void;
@@ -3339,11 +3569,13 @@ function SettingsPanel({
   onClearScanLog: () => void;
   onRestoreRemovedBatch: (batchId: string) => void;
   onRestoreAllRemovedRecords: () => void;
+  onRemoveDirectImport: (importId: string) => void;
   onReplayIntro: () => void;
   onResetApp: () => void;
   onTestSound: (path: string, volume?: number) => void;
 }) {
   const allTags = getAllTags(recordTags);
+  const importFreshness = useMemo(() => buildImportFreshness(items, directImports), [directImports, items]);
   const [diaryPatternText, setDiaryPatternText] = useState(settings.diaryPatterns.join("\n"));
   const [activeGuideId, setActiveGuideId] = useState<string | null>(null);
   const activeGuide = activeGuideId ? IMPORT_GUIDES[activeGuideId] : null;
@@ -3355,6 +3587,16 @@ function SettingsPanel({
   function applyDiaryPatterns() {
     const patterns = parseDiaryPatternText(diaryPatternText);
     onSettingsChange({ diaryPatterns: patterns.length > 0 ? patterns : DEFAULT_DIARY_PATTERNS });
+  }
+
+  function importFreshnessEntry(entry: ImportFreshnessItem) {
+    if (!entry.format || entry.format === "unknown") return;
+    if (entry.format === "calendar") {
+      onImportCalendarIcs();
+      return;
+    }
+
+    onImportSupportedFiles(entry.format);
   }
 
   return (
@@ -3545,6 +3787,61 @@ function SettingsPanel({
                 );
               })}
               {removedRecords.length === 0 ? <p>최근 제거한 기록이 없습니다.</p> : null}
+            </div>
+          </section>
+
+          <section className="tool-card direct-import-card">
+            <strong>직접 추가한 기록</strong>
+            <p>지원 형식 화면에서 직접 넣은 파일 묶음입니다. 필요하면 LifeLine에서만 제거할 수 있습니다.</p>
+            <div className="direct-import-list">
+              {directImports.slice(0, 12).map((record) => (
+                <article key={record.id}>
+                  <div>
+                    <b>{record.title}</b>
+                    <span>{record.itemCount.toLocaleString()}개 · {record.addedCount.toLocaleString()}개 추가 · {record.skippedCount.toLocaleString()}개 제외</span>
+                    <small>{formatDateTime(record.addedAt)} · {summarizePath(record.sourcePaths[0] ?? "원본 경로 없음")}</small>
+                  </div>
+                  <button type="button" onClick={() => onRemoveDirectImport(record.id)}>
+                    앱에서 제거
+                  </button>
+                </article>
+              ))}
+              {directImports.length === 0 ? <p>직접 추가한 기록이 아직 없습니다.</p> : null}
+            </div>
+          </section>
+
+          <section className="tool-card tool-card-wide import-freshness-card">
+            <strong>데이터 최신화 상태</strong>
+            <p>DB에 남아 있는 기록 기준으로 종류별 기록 범위와 마지막 직접 추가 상태를 정리했습니다.</p>
+            <div className="import-freshness-grid">
+              {importFreshness.map((entry) => (
+                <article key={entry.id}>
+                  <div>
+                    <b>{entry.label}</b>
+                    <span>
+                      {entry.count > 0
+                        ? `${entry.oldest ?? "날짜 미확인"} ~ ${entry.latest ?? "날짜 미확인"}`
+                        : "아직 기록이 없습니다."}
+                    </span>
+                    <small>
+                      총 {entry.count.toLocaleString()}개
+                      {entry.unknownCount > 0 ? ` · 미확인 ${entry.unknownCount.toLocaleString()}개` : ""}
+                    </small>
+                    <small>
+                      마지막 추가 {entry.lastImportedAt ? formatDateTime(entry.lastImportedAt) : "기록 없음"}
+                      {entry.lastSource ? ` · ${summarizePath(entry.lastSource)}` : ""}
+                    </small>
+                  </div>
+                  {entry.format && entry.format !== "unknown" ? (
+                    <button
+                      type="button"
+                      onClick={() => importFreshnessEntry(entry)}
+                    >
+                      추가
+                    </button>
+                  ) : null}
+                </article>
+              ))}
             </div>
           </section>
 
@@ -3747,6 +4044,59 @@ function ImportGuideModal({ guide, onClose }: { guide: ImportGuide; onClose: () 
   );
 }
 
+function BookmarkCategorySelect({
+  categories,
+  value,
+  onChange
+}: {
+  categories: BookmarkCategory[];
+  value: string;
+  onChange: (categoryId: string) => void;
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const selectedCategory =
+    categories.find((category) => category.id === value)
+    ?? categories.find((category) => category.id === DEFAULT_BOOKMARK_CATEGORY_ID)
+    ?? DEFAULT_BOOKMARK_CATEGORIES[DEFAULT_BOOKMARK_CATEGORIES.length - 1];
+
+  return (
+    <div
+      className="bookmark-category-select"
+      style={{ "--category-color": selectedCategory.color } as CSSProperties}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          setIsOpen(false);
+        }
+      }}
+    >
+      <button type="button" className="bookmark-category-select-button" onClick={() => setIsOpen((current) => !current)}>
+        <span className="bookmark-category-swatch" />
+        <span>{selectedCategory.name}</span>
+        <small>⌄</small>
+      </button>
+      {isOpen ? (
+        <div className="bookmark-category-select-menu" role="listbox">
+          {categories.map((category) => (
+            <button
+              type="button"
+              key={category.id}
+              className={category.id === selectedCategory.id ? "active" : ""}
+              style={{ "--category-color": category.color } as CSSProperties}
+              onClick={() => {
+                onChange(category.id);
+                setIsOpen(false);
+              }}
+            >
+              <span className="bookmark-category-swatch" />
+              <span>{category.name}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function EventPanel({
   scope,
   categories,
@@ -3824,13 +4174,7 @@ function EventPanel({
           </label>
           <label className="filter-field">
             <span>유형</span>
-            <select value={categoryId} onChange={(event) => setCategoryId(event.target.value)}>
-              {categories.map((category) => (
-                <option value={category.id} key={category.id}>
-                  {category.name}
-                </option>
-              ))}
-            </select>
+            <BookmarkCategorySelect categories={categories} value={categoryId} onChange={setCategoryId} />
           </label>
           {error ? <strong className="event-panel-error">{error}</strong> : null}
           <div className="filter-panel-foot">
@@ -4226,13 +4570,7 @@ function DayDetail({
                 onChange={(inputEvent) => setEventDescription(inputEvent.target.value)}
                 placeholder="짧은 메모"
               />
-              <select value={eventCategoryId} onChange={(inputEvent) => setEventCategoryId(inputEvent.target.value)}>
-                {eventCategories.map((category) => (
-                  <option value={category.id} key={category.id}>
-                    {category.name}
-                  </option>
-                ))}
-              </select>
+              <BookmarkCategorySelect categories={eventCategories} value={eventCategoryId} onChange={setEventCategoryId} />
               <button type="submit">추가</button>
             </form>
           ) : null}
@@ -4448,13 +4786,7 @@ function LifeEventListItem({
       <form className="life-event-edit-form" onSubmit={submitEdit}>
         <input value={title} onChange={(inputEvent) => setTitle(inputEvent.target.value)} placeholder="중요한 날 이름" />
         <input value={description} onChange={(inputEvent) => setDescription(inputEvent.target.value)} placeholder="메모" />
-        <select value={categoryId} onChange={(inputEvent) => setCategoryId(inputEvent.target.value)}>
-          {categories.map((candidate) => (
-            <option value={candidate.id} key={candidate.id}>
-              {candidate.name}
-            </option>
-          ))}
-        </select>
+        <BookmarkCategorySelect categories={categories} value={categoryId} onChange={setCategoryId} />
         <button type="submit">저장</button>
         <button type="button" onClick={() => setIsEditing(false)}>
           취소
@@ -5064,6 +5396,27 @@ function AnalysisMeter({ progress }: { progress: AnalysisProgress }) {
         <span style={{ width: `${Math.max(percent, 5)}%` }} />
       </div>
       {filename && filename !== "done" ? <small>{filename}</small> : <small>분석 결과를 캐시에 저장했습니다.</small>}
+    </div>
+  );
+}
+
+function DirectImportMeter({ progress }: { progress: DirectImportProgress }) {
+  const percent = progress.total > 0 ? Math.round((progress.processed / progress.total) * 100) : 4;
+  const filename = progress.currentPath.split(/[\\/]/).pop();
+
+  return (
+    <div className="progress-meter direct-import-meter" aria-label="파일 직접 추가 상태">
+      <div className="progress-label">
+        <span>{progress.isComplete ? `${progress.title} 추가 완료` : `${progress.title} 처리 중`}</span>
+        <strong>{progress.total > 0 ? `${Math.max(percent, 4)}%` : "..."}</strong>
+      </div>
+      <div className="progress-track">
+        <span style={{ width: `${Math.max(percent, 4)}%` }} />
+      </div>
+      <small>
+        {filename ? `${filename} · ` : ""}
+        새 기록 {progress.addedCount.toLocaleString()}개 · 중복 제외 {progress.skippedCount.toLocaleString()}개 · 오류 {progress.errorCount.toLocaleString()}개
+      </small>
     </div>
   );
 }
@@ -5767,6 +6120,85 @@ function getTopEventYear(events: LifeEvent[]) {
   );
 }
 
+function buildImportFreshness(items: ArchiveItem[], directImports: DirectImportRecord[]): ImportFreshnessItem[] {
+  const definitions: Array<{
+    id: string;
+    label: string;
+    format: SupportedFileFormat | "calendar" | "unknown" | null;
+    match: (item: ArchiveItem) => boolean;
+  }> = [
+    { id: "photo", label: "사진", format: getSupportedFormatById("photo"), match: (item) => item.kind === "photo" },
+    { id: "video", label: "영상", format: getSupportedFormatById("video"), match: (item) => item.kind === "video" },
+    { id: "music", label: "음악", format: getSupportedFormatById("music"), match: (item) => item.kind === "music" },
+    {
+      id: "pdf-diary",
+      label: "PDF 일기",
+      format: getSupportedFormatById("pdf-diary"),
+      match: (item) => item.kind === "diary" && getFileExtensionKey(item) === "pdf"
+    },
+    {
+      id: "text-diary",
+      label: "TXT/JSON 일기",
+      format: getSupportedFormatById("text-diary"),
+      match: (item) => item.kind === "diary" && getFileExtensionKey(item) !== "pdf"
+    },
+    {
+      id: "kakaotalk-chat",
+      label: "카카오톡 채팅",
+      format: getSupportedFormatById("kakaotalk-chat"),
+      match: (item) => item.kind === "chat" && isKakaoTalkRecord(item)
+    },
+    {
+      id: "discord-chat",
+      label: "디스코드 채팅",
+      format: getSupportedFormatById("discord-chat"),
+      match: (item) => item.kind === "chat" && !isKakaoTalkRecord(item)
+    },
+    { id: "calendar", label: "캘린더", format: "calendar", match: (item) => item.kind === "calendar" },
+    { id: "google-timeline", label: "Google Timeline", format: getSupportedFormatById("google-timeline"), match: (item) => item.kind === "location" },
+    {
+      id: "direct",
+      label: "직접 추가한 파일",
+      format: null,
+      match: (item) => directImports.some((record) => record.itemPaths.includes(item.path) || record.sourcePaths.includes(item.source_path))
+    },
+    { id: "unknown", label: "미확인 파일", format: "unknown", match: (item) => item.kind === "unknown" }
+  ];
+
+  return definitions.map((definition) => {
+    const matchedItems = items.filter(definition.match);
+    const datedItems = matchedItems.filter((item) => isFullDate(item.date)).sort((left, right) => left.date.localeCompare(right.date));
+    const relatedImports = directImports
+      .filter((record) => {
+        if (record.formatId === definition.id) return true;
+        return matchedItems.some((item) => record.itemPaths.includes(item.path) || record.sourcePaths.includes(item.source_path));
+      })
+      .sort((left, right) => right.addedAt.localeCompare(left.addedAt));
+
+    return {
+      id: definition.id,
+      label: definition.label,
+      count: matchedItems.length,
+      oldest: datedItems[0]?.date ?? null,
+      latest: datedItems[datedItems.length - 1]?.date ?? null,
+      lastImportedAt: relatedImports[0]?.addedAt ?? null,
+      lastSource: relatedImports[0]?.sourcePaths[0] ?? getLatestSourcePath(matchedItems),
+      recentAddedCount: relatedImports[0]?.addedCount ?? 0,
+      unknownCount: matchedItems.filter((item) => item.date === "unknown").length,
+      format: definition.format
+    };
+  });
+}
+
+function getSupportedFormatById(id: string) {
+  return SUPPORTED_FILE_FORMATS.find((format) => format.id === id) ?? null;
+}
+
+function getLatestSourcePath(items: ArchiveItem[]) {
+  const sortedItems = [...items].sort((left, right) => right.modified_ms - left.modified_ms);
+  return sortedItems[0]?.source_path ?? null;
+}
+
 function getYearsAgo(date: string) {
   const year = Number(date.slice(0, 4));
   const diff = new Date().getFullYear() - year;
@@ -6433,6 +6865,75 @@ function normalizeRemovedRecords(records: RemovedRecordBatch[]) {
     }));
 }
 
+function loadDirectImports(): DirectImportRecord[] {
+  return normalizeDirectImports(loadJsonArray<DirectImportRecord>(LIFE_DIRECT_IMPORTS_STORAGE_KEY));
+}
+
+function saveDirectImports(records: DirectImportRecord[]) {
+  window.localStorage.setItem(LIFE_DIRECT_IMPORTS_STORAGE_KEY, JSON.stringify(normalizeDirectImports(records).slice(0, 80)));
+}
+
+function normalizeDirectImports(records: DirectImportRecord[]): DirectImportRecord[] {
+  return records
+    .filter((record) => record.id && record.addedAt && Array.isArray(record.sourcePaths))
+    .map((record) => {
+      const mode: DirectImportRecord["mode"] =
+        record.mode === "directory" || record.mode === "calendar" ? record.mode : "file";
+
+      return {
+        id: record.id,
+        addedAt: record.addedAt,
+        title: record.title || "직접 추가한 기록",
+        sourceType: record.sourceType === "calendar_ics" ? "calendar_ics" as const : "direct_add" as const,
+        formatId: record.formatId || "unknown",
+        mode,
+        sourcePaths: [...new Set(record.sourcePaths.filter(Boolean))],
+        itemPaths: [...new Set((record.itemPaths ?? []).filter(Boolean))],
+        itemCount: Math.max(0, Number(record.itemCount) || 0),
+        addedCount: Math.max(0, Number(record.addedCount) || 0),
+        skippedCount: Math.max(0, Number(record.skippedCount) || 0),
+        errorCount: Math.max(0, Number(record.errorCount) || 0)
+      };
+    });
+}
+
+function createDirectImportRecord({
+  title,
+  formatId,
+  sourceType,
+  mode,
+  sourcePaths,
+  items,
+  addedCount,
+  skippedCount,
+  errorCount
+}: {
+  title: string;
+  formatId: string;
+  sourceType: DirectImportRecord["sourceType"];
+  mode: DirectImportRecord["mode"];
+  sourcePaths: string[];
+  items: ArchiveItem[];
+  addedCount: number;
+  skippedCount: number;
+  errorCount: number;
+}): DirectImportRecord {
+  return {
+    id: `direct-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    addedAt: new Date().toISOString(),
+    title,
+    sourceType,
+    formatId,
+    mode,
+    sourcePaths: [...new Set(sourcePaths.filter(Boolean))],
+    itemPaths: [...new Set(items.map((item) => item.path).filter(Boolean))],
+    itemCount: items.length,
+    addedCount,
+    skippedCount,
+    errorCount
+  };
+}
+
 function clearLocalLifeData() {
   [
     LIFE_PROFILE_STORAGE_KEY,
@@ -6441,7 +6942,8 @@ function clearLocalLifeData() {
     LIFE_SETTINGS_STORAGE_KEY,
     LIFE_SCAN_LOG_STORAGE_KEY,
     LIFE_RECORD_TAGS_STORAGE_KEY,
-    LIFE_REMOVED_RECORDS_STORAGE_KEY
+    LIFE_REMOVED_RECORDS_STORAGE_KEY,
+    LIFE_DIRECT_IMPORTS_STORAGE_KEY
   ].forEach((key) => window.localStorage.removeItem(key));
 }
 
