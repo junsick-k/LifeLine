@@ -1081,13 +1081,22 @@ function App() {
     [visibleItems]
   );
 
+  const yearEventDates = useMemo(
+    () => lifeEvents.filter((event) => event.scope !== "minor").map((event) => event.date),
+    [lifeEvents]
+  );
+
+  const yearPoints = useMemo(
+    () => buildPoints(datedItems, "year", profile?.birthDate, yearEventDates),
+    [datedItems, profile?.birthDate, yearEventDates]
+  );
+
   const points = useMemo(() => {
     const eventDates = lifeEvents
       .filter((event) => mode !== "year" || event.scope !== "minor")
       .map((event) => event.date);
 
     if (mode === "year") {
-      const yearPoints = buildPoints(datedItems, "year", profile?.birthDate, eventDates);
       return yearPoints;
     }
 
@@ -1112,7 +1121,7 @@ function App() {
     }
 
     return [];
-  }, [datedItems, lifeEvents, mode, profile?.birthDate, selectedMonth, selectedYear]);
+  }, [datedItems, lifeEvents, mode, profile?.birthDate, selectedMonth, selectedYear, yearPoints]);
 
   const archiveRange = useMemo(() => {
     if (datedItems.length === 0) return "아직 날짜가 있는 기록이 없습니다.";
@@ -1134,11 +1143,13 @@ function App() {
   const isExpandedYearTimeline = mode === "year" && timelineView === "line" && points.length > 14;
   const timelineTravelPageCount = isExpandedYearTimeline ? Math.max(2, Math.ceil(points.length / 12)) : 1;
   const maxTimelineTravelPage = timelineTravelPageCount - 1;
+  const yearTimelineTravelPageCount = yearPoints.length > 14 ? Math.max(2, Math.ceil(yearPoints.length / 12)) : 1;
+  const maxYearTimelineTravelPage = yearTimelineTravelPageCount - 1;
   const isLifeMapMode = lifeViewMode === "map" && mode === "year" && timelineView === "line";
   const shouldShowPresentLabel = !isExpandedYearTimeline || timelineTravelPage >= maxTimelineTravelPage;
 
   function restoreTimelineTravelPage() {
-    setTimelineTravelPage(Math.min(timelineReturnPageRef.current, maxTimelineTravelPage));
+    setTimelineTravelPage(Math.min(timelineReturnPageRef.current, maxYearTimelineTravelPage));
   }
 
   useEffect(() => {
@@ -3589,16 +3600,6 @@ function SettingsPanel({
     onSettingsChange({ diaryPatterns: patterns.length > 0 ? patterns : DEFAULT_DIARY_PATTERNS });
   }
 
-  function importFreshnessEntry(entry: ImportFreshnessItem) {
-    if (!entry.format || entry.format === "unknown") return;
-    if (entry.format === "calendar") {
-      onImportCalendarIcs();
-      return;
-    }
-
-    onImportSupportedFiles(entry.format);
-  }
-
   return (
     <div className="filter-backdrop" onPointerDown={onClose}>
       <section className="filter-panel settings-panel" aria-label="LifeLine 설정" onPointerDown={(event) => event.stopPropagation()}>
@@ -3810,41 +3811,6 @@ function SettingsPanel({
             </div>
           </section>
 
-          <section className="tool-card tool-card-wide import-freshness-card">
-            <strong>데이터 최신화 상태</strong>
-            <p>DB에 남아 있는 기록 기준으로 종류별 기록 범위와 마지막 직접 추가 상태를 정리했습니다.</p>
-            <div className="import-freshness-grid">
-              {importFreshness.map((entry) => (
-                <article key={entry.id}>
-                  <div>
-                    <b>{entry.label}</b>
-                    <span>
-                      {entry.count > 0
-                        ? `${entry.oldest ?? "날짜 미확인"} ~ ${entry.latest ?? "날짜 미확인"}`
-                        : "아직 기록이 없습니다."}
-                    </span>
-                    <small>
-                      총 {entry.count.toLocaleString()}개
-                      {entry.unknownCount > 0 ? ` · 미확인 ${entry.unknownCount.toLocaleString()}개` : ""}
-                    </small>
-                    <small>
-                      마지막 추가 {entry.lastImportedAt ? formatDateTime(entry.lastImportedAt) : "기록 없음"}
-                      {entry.lastSource ? ` · ${summarizePath(entry.lastSource)}` : ""}
-                    </small>
-                  </div>
-                  {entry.format && entry.format !== "unknown" ? (
-                    <button
-                      type="button"
-                      onClick={() => importFreshnessEntry(entry)}
-                    >
-                      추가
-                    </button>
-                  ) : null}
-                </article>
-              ))}
-            </div>
-          </section>
-
           <section className="tool-card">
             <strong>태그</strong>
             <p>날짜 상세의 문서 카드에서 태그를 추가할 수 있습니다.</p>
@@ -3886,37 +3852,43 @@ function SettingsPanel({
 
           <section className="tool-card tool-card-wide">
             <strong>지원 형식 / 파일 직접 추가</strong>
-            <p>폴더 전체를 다시 스캔하지 않고, 필요한 파일만 골라서 현재 시간선에 바로 추가할 수 있습니다.</p>
+            <p>파일을 직접 추가하고, 각 종류별로 어디까지 넣었는지도 함께 확인합니다.</p>
             <div className="supported-format-list">
               <article>
                 <div>
                   <b>네이버 캘린더</b>
                   <small>.ics 일정 백업 파일을 날짜별 일정 기록으로 추가합니다.</small>
                   <span>ICS</span>
+                  <FormatFreshnessSummary entry={importFreshness.find((entry) => entry.id === "calendar") ?? null} />
                 </div>
                 <div className="supported-format-actions">
                   <button type="button" onClick={onImportCalendarIcs}>파일 추가</button>
                   <button type="button" onClick={() => setActiveGuideId("calendar")}>가져오는 법</button>
                 </div>
               </article>
-              {SUPPORTED_FILE_FORMATS.map((format) => (
-                <article key={format.id}>
-                  <div>
-                    <b>{format.title}</b>
-                    <small>{format.description}</small>
-                    <span>{format.extensions.map((extension) => extension.toUpperCase()).join(" · ")}</span>
-                  </div>
-                  <div className="supported-format-actions">
-                    <button type="button" onClick={() => onImportSupportedFiles(format)}>파일 추가</button>
-                    {format.allowDirectory ? (
-                      <button type="button" onClick={() => onImportSupportedFiles(format, "directory")}>폴더 추가</button>
-                    ) : null}
-                    {IMPORT_GUIDES[format.id] ? (
-                      <button type="button" onClick={() => setActiveGuideId(format.id)}>가져오는 법</button>
-                    ) : null}
-                  </div>
-                </article>
-              ))}
+              {SUPPORTED_FILE_FORMATS.map((format) => {
+                const freshness = importFreshness.find((entry) => entry.id === format.id) ?? null;
+
+                return (
+                  <article key={format.id}>
+                    <div>
+                      <b>{format.title}</b>
+                      <small>{format.description}</small>
+                      <span>{format.extensions.map((extension) => extension.toUpperCase()).join(" · ")}</span>
+                      <FormatFreshnessSummary entry={freshness} />
+                    </div>
+                    <div className="supported-format-actions">
+                      <button type="button" onClick={() => onImportSupportedFiles(format)}>파일 추가</button>
+                      {format.allowDirectory ? (
+                        <button type="button" onClick={() => onImportSupportedFiles(format, "directory")}>폴더 추가</button>
+                      ) : null}
+                      {IMPORT_GUIDES[format.id] ? (
+                        <button type="button" onClick={() => setActiveGuideId(format.id)}>가져오는 법</button>
+                      ) : null}
+                    </div>
+                  </article>
+                );
+              })}
             </div>
           </section>
 
@@ -4041,6 +4013,29 @@ function ImportGuideModal({ guide, onClose }: { guide: ImportGuide; onClose: () 
       </aside>
     </div>,
     document.body
+  );
+}
+
+function FormatFreshnessSummary({ entry }: { entry: ImportFreshnessItem | null }) {
+  if (!entry) {
+    return <em className="format-freshness-summary">최신화 정보 없음</em>;
+  }
+
+  if (entry.count === 0) {
+    return <em className="format-freshness-summary">아직 추가된 기록이 없습니다.</em>;
+  }
+
+  const range = entry.oldest && entry.latest ? `${entry.oldest} ~ ${entry.latest}` : "날짜 미확인";
+  const importLabel = entry.lastImportedAt ? formatDateTime(entry.lastImportedAt) : "기록 없음";
+
+  return (
+    <em className="format-freshness-summary">
+      <b>{range}</b>
+      <small>
+        총 {entry.count.toLocaleString()}개 · 마지막 추가 {importLabel}
+        {entry.unknownCount > 0 ? ` · 미확인 ${entry.unknownCount.toLocaleString()}개` : ""}
+      </small>
+    </em>
   );
 }
 

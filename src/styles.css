@@ -1113,6 +1113,34 @@ h2 {
   text-overflow: ellipsis;
 }
 
+.format-freshness-summary {
+  display: grid;
+  gap: 3px;
+  margin-top: 6px;
+  border: 1px solid rgba(131, 220, 154, 0.1);
+  border-radius: 14px;
+  padding: 8px 9px;
+  color: rgba(239, 247, 232, 0.5);
+  background:
+    radial-gradient(circle at 0% 50%, rgba(131, 220, 154, 0.07), transparent 72%),
+    rgba(255, 255, 255, 0.026);
+  font-style: normal;
+}
+
+.format-freshness-summary b {
+  overflow: hidden;
+  color: rgba(248, 232, 198, 0.8);
+  font-size: 0.76rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.format-freshness-summary small {
+  color: rgba(239, 247, 232, 0.44);
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+
 .import-guide-backdrop {
   position: fixed;
   inset: 0;
