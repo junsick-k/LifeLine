@@ -953,7 +953,7 @@ function App() {
   const timelineTravelPageCount = isExpandedYearTimeline ? Math.max(2, Math.ceil(points.length / 12)) : 1;
   const maxTimelineTravelPage = timelineTravelPageCount - 1;
   const isLifeMapMode = lifeViewMode === "map" && mode === "year" && timelineView === "line";
-  const lifeMapFocus = getLifeMapFocusRange(timelineTravelPage, maxTimelineTravelPage);
+  const shouldShowPresentLabel = !isExpandedYearTimeline || timelineTravelPage >= maxTimelineTravelPage;
 
   useEffect(() => {
     setTimelineTravelPage((currentPage) => Math.min(currentPage, maxTimelineTravelPage));
@@ -1986,7 +1986,6 @@ function App() {
               <LifeMapView
                 points={points}
                 events={lifeEvents}
-                focus={lifeMapFocus}
                 onSelect={selectPoint}
                 onOpenDate={openEventDate}
               />
@@ -2016,7 +2015,7 @@ function App() {
                 </svg>
                 <div className="horizon-line" />
                 <div className="horizon-glow" />
-                <span className="present-label">오늘 현재</span>
+                <span className="present-label" data-visible={shouldShowPresentLabel ? "true" : "false"}>오늘 / 현재</span>
                 {mode === "year" || mode === "month" || mode === "day" ? (
                   <TimelineEventMarkers
                     events={lifeEvents}
@@ -2046,6 +2045,7 @@ function App() {
                     data-heat={point.heatLevel}
                     data-has-music={point.kinds.includes("music") ? "true" : "false"}
                     data-page-visible={isPageVisible ? "true" : "false"}
+                    data-hover-note={getPointHoverNote(point)}
                     ref={point.isBirth ? birthSignalRef : undefined}
                     key={point.id}
                     onClick={() => selectPoint(point)}
@@ -2056,7 +2056,7 @@ function App() {
                       "--stem-height": `${point.stemHeight}px`,
                       "--push-distance": `${getPushDistance(point, drillTransition)}px`
                     } as CSSProperties}
-                    title={getPointTitle(point)}
+                    aria-label={getPointTitle(point)}
                   >
                     <span className="signal-stem" />
                     <span className="signal-core" />
@@ -2238,13 +2238,11 @@ function TimelineEventMarkers({
 function LifeMapView({
   points,
   events,
-  focus,
   onSelect,
   onOpenDate
 }: {
   points: TimelinePoint[];
   events: LifeEvent[];
-  focus: { left: number; width: number };
   onSelect: (point: TimelinePoint) => void;
   onOpenDate: (event: LifeEvent) => void;
 }) {
@@ -2267,13 +2265,6 @@ function LifeMapView({
       <div className="life-map-field">
         <span className="life-map-end-label life-map-end-label-birth">BIRTH</span>
         <span className="life-map-end-label life-map-end-label-now">NOW</span>
-        <span
-          className="life-map-focus"
-          style={{
-            left: `${focus.left}%`,
-            width: `${focus.width}%`
-          }}
-        />
         <span className="life-map-thread" />
         {points.map((point, index) => {
           const yearEvents = eventsByYear.get(point.id) ?? [];
@@ -2295,7 +2286,7 @@ function LifeMapView({
                 top: `${getLifeMapStarTop(index, point)}%`,
                 "--signal-index": index
               } as CSSProperties}
-              title={getPointTitle(point)}
+              aria-label={getPointTitle(point)}
             >
               {getLifeMapDustOffsets(point.heatLevel).map((offset, dustIndex) => (
                 <em
@@ -2333,7 +2324,7 @@ function LifeMapView({
                 "--event-line-length": `${getLifeMapEventLength(index)}px`
               } as CSSProperties}
               data-side={getLifeMapEventSide(index)}
-              title={`${event.date} ${event.title}`}
+              aria-label={`${event.date} ${event.title}`}
             >
               <i />
               <em aria-hidden="true" />
@@ -5933,16 +5924,6 @@ function getYearProgress(year: number, month: number, day: number) {
   return Math.min(0.98, Math.max(0, (current - start) / (end - start)));
 }
 
-function getLifeMapFocusRange(page: number, maxPage: number) {
-  if (maxPage <= 0) return { left: 0, width: 100 };
-
-  const width = 100 / (maxPage + 1);
-  return {
-    left: Math.max(0, Math.min(100 - width, page * width)),
-    width
-  };
-}
-
 function getTimelineDisplayPosition(position: number, page: number, pageCount: number) {
   if (pageCount <= 1) return position;
   return (position / 100) * pageCount * 100 - page * 100;
@@ -5981,11 +5962,11 @@ function getLifeMapDustOffsets(heatLevel: TimelineHeatLevel) {
 }
 
 function getLifeMapEventSide(index: number) {
-  return index % 2 === 0 ? "up" : "down";
+  return "up";
 }
 
 function getLifeMapEventLength(index: number) {
-  const lengths = [48, 38, 56, 44, 34, 52];
+  const lengths = [78, 92, 68, 84, 72, 98];
   return lengths[index % lengths.length];
 }
 
@@ -6033,6 +6014,17 @@ function getPointTitle(point: TimelinePoint) {
   if (point.isBirth) return `${point.id}: 태어난 날`;
   if (point.count === 0) return `${point.label}: 기록 없음`;
   return `${point.label}: ${point.count}개 기록`;
+}
+
+function getPointHoverNote(point: TimelinePoint) {
+  if (point.isBirth) return "여기서 모든 시간이 시작됐다.";
+  if (point.count === 0) return "기록은 없지만 시간은 흘렀다.";
+
+  if (point.id.length === 4) return `${point.id}년, ${point.count.toLocaleString()}개의 기억이 머문 해.`;
+  if (point.id.length === 7) {
+    return `${Number(point.id.slice(5, 7))}월, ${point.count.toLocaleString()}개의 기억이 머문 달.`;
+  }
+  return `${Number(point.id.slice(8, 10))}일, ${point.count.toLocaleString()}개의 기억이 머문 날.`;
 }
 
 function getAvailableYears(items: ArchiveItem[], fallbackYear: number) {
