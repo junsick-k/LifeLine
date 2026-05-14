@@ -1,4 +1,4 @@
-import { type CSSProperties, type FormEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type FormEvent, type KeyboardEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -109,6 +109,21 @@ type ArchiveSearchDateGroup = {
   items: ArchiveItem[];
 };
 
+type LifeEventSearchHit = {
+  event_id: string;
+  date: string;
+  title: string;
+  matched_in: string;
+  snippet: string;
+};
+
+type QuickSearchDateGroup = {
+  date: string;
+  hits: ArchiveSearchHit[];
+  eventHits: LifeEventSearchHit[];
+  items: ArchiveItem[];
+};
+
 type AppSettings = {
   soundEnabled: boolean;
   soundVolume: number;
@@ -133,9 +148,16 @@ type BackupPayload = {
   settings: AppSettings;
   scanLog: ScanLogEntry[];
   recordTags: RecordTagMap;
+  removedRecords: RemovedRecordBatch[];
 };
 
 type RecordTagMap = Record<string, string[]>;
+
+type RemovedRecordBatch = {
+  id: string;
+  removedAt: string;
+  items: ArchiveItem[];
+};
 
 type DuplicateGroup = {
   key: string;
@@ -349,6 +371,7 @@ const LIFE_EVENT_CATEGORIES_STORAGE_KEY = "lifeline-event-categories";
 const LIFE_SETTINGS_STORAGE_KEY = "lifeline-settings";
 const LIFE_SCAN_LOG_STORAGE_KEY = "lifeline-scan-log";
 const LIFE_RECORD_TAGS_STORAGE_KEY = "lifeline-record-tags";
+const LIFE_REMOVED_RECORDS_STORAGE_KEY = "lifeline-removed-records";
 const INTRO_DURATION_MS = 11200;
 const DEFAULT_DIARY_PATTERNS = ["diary", "journal", "haema", "일기", "yyyy-mm", "yyyymm", "yy-mm-dd"];
 const DEFAULT_BOOKMARK_CATEGORY_ID = "other";
@@ -674,10 +697,16 @@ function App() {
   const [settings, setSettings] = useState<AppSettings>(() => loadAppSettings());
   const [scanLog, setScanLog] = useState<ScanLogEntry[]>(() => loadScanLog());
   const [recordTags, setRecordTags] = useState<RecordTagMap>(() => loadRecordTags());
+  const [removedRecords, setRemovedRecords] = useState<RemovedRecordBatch[]>(() => loadRemovedRecords());
   const [searchQuery, setSearchQuery] = useState("");
   const [searchHits, setSearchHits] = useState<ArchiveSearchHit[]>([]);
   const [isSearchLoading, setIsSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [quickSearchQuery, setQuickSearchQuery] = useState("");
+  const [quickSearchHits, setQuickSearchHits] = useState<ArchiveSearchHit[]>([]);
+  const [quickSearchEventHits, setQuickSearchEventHits] = useState<LifeEventSearchHit[]>([]);
+  const [isQuickSearchFocused, setIsQuickSearchFocused] = useState(false);
+  const [isQuickSearchLoading, setIsQuickSearchLoading] = useState(false);
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
   const [introBirthOffset, setIntroBirthOffset] = useState({ x: 0, y: 0 });
   const pathControlRef = useRef<HTMLDivElement | null>(null);
@@ -909,6 +938,10 @@ function App() {
   }, [recordTags]);
 
   useEffect(() => {
+    saveRemovedRecords(removedRecords);
+  }, [removedRecords]);
+
+  useEffect(() => {
     if (!status || isScanning) return;
 
     const timer = window.setTimeout(() => {
@@ -971,6 +1004,25 @@ function App() {
     };
   }, [isFilterOpen, searchQuery, visibleItems]);
 
+  useEffect(() => {
+    const trimmedQuery = quickSearchQuery.trim();
+    if (trimmedQuery.length < 2) {
+      setQuickSearchHits([]);
+      setQuickSearchEventHits([]);
+      setIsQuickSearchLoading(false);
+      return;
+    }
+
+    setIsQuickSearchLoading(true);
+    const timer = window.setTimeout(() => {
+      setQuickSearchHits(searchIndexedArchiveItems(trimmedQuery, items));
+      setQuickSearchEventHits(searchLifeEvents(trimmedQuery, lifeEvents, eventCategories));
+      setIsQuickSearchLoading(false);
+    }, 360);
+
+    return () => window.clearTimeout(timer);
+  }, [eventCategories, items, lifeEvents, quickSearchQuery]);
+
   const datedItems = useMemo(
     () => visibleItems.filter((item) => item.date !== "unknown"),
     [visibleItems]
@@ -1024,6 +1076,12 @@ function App() {
   const duplicateGroups = useMemo(() => getDuplicateGroups(items), [items]);
   const todayMemories = useMemo(() => getTodayMemories(items), [items]);
   const lifeStats = useMemo(() => buildLifeStats(items, lifeEvents, profile), [items, lifeEvents, profile]);
+  const quickSearchGroups = useMemo(
+    () => groupQuickSearchResultsByDate(quickSearchHits, quickSearchEventHits, new Map(items.map((item) => [item.path, item]))),
+    [items, quickSearchEventHits, quickSearchHits]
+  );
+  const quickSearchDateSet = useMemo(() => new Set(quickSearchGroups.map((group) => group.date)), [quickSearchGroups]);
+  const isQuickSearchActive = quickSearchQuery.trim().length >= 2;
   const activeFilterCount = getActiveFilterCount(filter);
   const isExpandedYearTimeline = mode === "year" && timelineView === "line" && points.length > 14;
   const timelineTravelPageCount = isExpandedYearTimeline ? Math.max(2, Math.ceil(points.length / 12)) : 1;
@@ -1169,8 +1227,14 @@ function App() {
     setSettings(DEFAULT_SETTINGS);
     setScanLog([]);
     setRecordTags({});
+    setRemovedRecords([]);
     setSearchQuery("");
     setSearchHits([]);
+    setQuickSearchQuery("");
+    setQuickSearchHits([]);
+    setQuickSearchEventHits([]);
+    setIsQuickSearchFocused(false);
+    setIsQuickSearchLoading(false);
     setIsSearchLoading(false);
     setSearchError(null);
     window.alert("LifeLine을 처음 상태로 초기화했습니다. 원본 파일은 그대로 남아 있습니다.");
@@ -1223,8 +1287,17 @@ function App() {
     const nextItems = items.filter((item) => !sourcePaths.includes(item.source_path));
     const removedRecords = items.length - nextItems.length;
     const removedSourceSet = new Set(sourcePaths);
+    const removedItems = items.filter((item) => removedSourceSet.has(item.source_path));
 
     setItems(nextItems);
+    setRemovedRecords((currentBatches) => [
+      {
+        id: `removed-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        removedAt: new Date().toISOString(),
+        items: removedItems
+      },
+      ...currentBatches
+    ].slice(0, 60));
     setRecordTags((currentTags) => {
       const nextTags = { ...currentTags };
       items.forEach((item) => {
@@ -1246,6 +1319,28 @@ function App() {
     showTemporaryStatus(
       `앱 목록에서 파일 ${sourcePaths.length.toLocaleString()}개, 기록 ${removedRecords.toLocaleString()}개를 제거했습니다. 원본 파일은 삭제하지 않았습니다.`
     );
+  }
+
+  function restoreRemovedBatch(batchId: string) {
+    const batch = removedRecords.find((candidate) => candidate.id === batchId);
+    if (!batch) return;
+
+    const nextItems = mergeArchiveItems(items, batch.items);
+    setItems(nextItems);
+    setRemovedRecords((currentBatches) => currentBatches.filter((candidate) => candidate.id !== batchId));
+    persistArchiveState(scannedFoldersRef.current, nextItems);
+    showTemporaryStatus(`최근 제거한 기록 ${batch.items.length.toLocaleString()}개를 LifeLine에 다시 표시했습니다.`);
+  }
+
+  function restoreAllRemovedRecords() {
+    const restoreItems = removedRecords.flatMap((batch) => batch.items);
+    if (restoreItems.length === 0) return;
+
+    const nextItems = mergeArchiveItems(items, restoreItems);
+    setItems(nextItems);
+    setRemovedRecords([]);
+    persistArchiveState(scannedFoldersRef.current, nextItems);
+    showTemporaryStatus(`최근 제거한 기록 ${restoreItems.length.toLocaleString()}개를 모두 복구했습니다.`);
   }
 
   function classifyUnknownItem(item: ArchiveItem, nextKind: ArchiveKind, nextDate: string) {
@@ -1791,7 +1886,8 @@ function App() {
       eventCategories,
       settings: sanitizeSettingsForBackup(settings),
       scanLog,
-      recordTags
+      recordTags,
+      removedRecords
     };
 
     await invoke("write_text_file", {
@@ -1828,6 +1924,7 @@ function App() {
     setSettings(normalizeAppSettings(backup.settings));
     setScanLog(backup.scanLog ?? []);
     setRecordTags(backup.recordTags ?? {});
+    setRemovedRecords(normalizeRemovedRecords(backup.removedRecords ?? []));
 
     if (backup.profile) {
       setProfile(backup.profile);
@@ -1994,6 +2091,39 @@ function App() {
           ) : null}
         </div>
 
+        <QuickSearchBox
+          query={quickSearchQuery}
+          groups={quickSearchGroups}
+          isFocused={isQuickSearchFocused}
+          isLoading={isQuickSearchLoading}
+          onChange={setQuickSearchQuery}
+          onFocus={() => setIsQuickSearchFocused(true)}
+          onClose={() => setIsQuickSearchFocused(false)}
+          onClear={() => {
+            setQuickSearchQuery("");
+            setQuickSearchHits([]);
+            setQuickSearchEventHits([]);
+            setIsQuickSearchLoading(false);
+          }}
+          onOpenDate={(date) => {
+            const dayItems = items.filter((item) => item.date === date);
+            setIsQuickSearchFocused(false);
+            setBackDestination(null);
+            setTransitionDirection("forward");
+            setDrillTransition(null);
+            setTimelineView("line");
+            setLifeViewMode("travel");
+            if (isFullDate(date)) {
+              const [year, month] = date.split("-");
+              setSelectedYear(year);
+              setSelectedMonth(month);
+              setMode("day");
+              setSelectedPoint(buildDatePoint(date, dayItems, profile?.birthDate));
+            }
+            playAppSound(SOUND_PATHS.timelineSelect, 0.36);
+          }}
+        />
+
         <button type="button" className="settings-toggle" onClick={() => setIsSettingsOpen(true)} aria-label="설정 열기">
           ⚙
         </button>
@@ -2043,6 +2173,7 @@ function App() {
           scanLog={scanLog}
           duplicateGroups={duplicateGroups}
           recordTags={recordTags}
+          removedRecords={removedRecords}
           eventCategories={eventCategories}
           events={lifeEvents}
           onClose={() => setIsSettingsOpen(false)}
@@ -2057,6 +2188,8 @@ function App() {
           onShowDatabasePath={showDatabasePath}
           onOpenItem={openArchiveItemDate}
           onClearScanLog={() => setScanLog([])}
+          onRestoreRemovedBatch={restoreRemovedBatch}
+          onRestoreAllRemovedRecords={restoreAllRemovedRecords}
           onReplayIntro={replayIntroFromStart}
           onResetApp={resetLifeLineToFirstRun}
           onTestSound={(path, volume) => playAppSound(path, volume)}
@@ -2274,6 +2407,7 @@ function App() {
                     data-heat={point.heatLevel}
                     data-has-music={point.kinds.includes("music") ? "true" : "false"}
                     data-page-visible={isPageVisible ? "true" : "false"}
+                    data-search-state={getPointSearchState(point, quickSearchDateSet, isQuickSearchActive)}
                     data-hover-note={getPointHoverNote(point)}
                     ref={point.isBirth ? birthSignalRef : undefined}
                     key={point.id}
@@ -2356,6 +2490,82 @@ function ProfileSetup({ onStart }: { onStart: (profile: LifeProfile) => void }) 
         </form>
       </section>
     </main>
+  );
+}
+
+function QuickSearchBox({
+  query,
+  groups,
+  isFocused,
+  isLoading,
+  onChange,
+  onFocus,
+  onClose,
+  onClear,
+  onOpenDate
+}: {
+  query: string;
+  groups: QuickSearchDateGroup[];
+  isFocused: boolean;
+  isLoading: boolean;
+  onChange: (query: string) => void;
+  onFocus: () => void;
+  onClose: () => void;
+  onClear: () => void;
+  onOpenDate: (date: string) => void;
+}) {
+  const trimmedQuery = query.trim();
+  const shouldShowPanel = isFocused && trimmedQuery.length >= 2;
+
+  function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === "Escape") {
+      onClose();
+      event.currentTarget.blur();
+    }
+  }
+
+  return (
+    <div
+      className="quick-search"
+      onPointerDown={(event) => event.stopPropagation()}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) onClose();
+      }}
+    >
+      <input
+        value={query}
+        onChange={(event) => onChange(event.target.value)}
+        onFocus={onFocus}
+        onKeyDown={handleKeyDown}
+        placeholder="기억 검색"
+        aria-label="기억 검색"
+      />
+      {query ? (
+        <button type="button" onClick={onClear} aria-label="검색어 지우기">
+          ×
+        </button>
+      ) : null}
+
+      {shouldShowPanel ? (
+        <aside className="quick-search-panel">
+          <div>
+            <strong>{isLoading ? "기억을 더듬는 중..." : `"${trimmedQuery}"가 남아 있는 날짜 ${groups.length.toLocaleString()}개`}</strong>
+            <button type="button" onClick={onClose}>닫기</button>
+          </div>
+          {groups.slice(0, 8).map((group) => (
+            <button type="button" key={group.date} onClick={() => onOpenDate(group.date)}>
+              <b>{formatKoreanDate(group.date)}</b>
+              <span>{summarizeQuickSearchGroup(group)}</span>
+              <small>{getQuickSearchSnippet(group)}</small>
+            </button>
+          ))}
+          {!isLoading && groups.length === 0 ? (
+            <p>이 단어가 남아 있는 기록은 아직 없습니다. 다른 단어로 다시 찾아보세요.</p>
+          ) : null}
+          {groups.length > 8 ? <small>먼저 떠오른 날짜 8개만 보여줍니다.</small> : null}
+        </aside>
+      ) : null}
+    </div>
   );
 }
 
@@ -3085,6 +3295,7 @@ function SettingsPanel({
   scanLog,
   duplicateGroups,
   recordTags,
+  removedRecords,
   eventCategories,
   events,
   onClose,
@@ -3099,6 +3310,8 @@ function SettingsPanel({
   onShowDatabasePath,
   onOpenItem,
   onClearScanLog,
+  onRestoreRemovedBatch,
+  onRestoreAllRemovedRecords,
   onReplayIntro,
   onResetApp,
   onTestSound
@@ -3109,6 +3322,7 @@ function SettingsPanel({
   scanLog: ScanLogEntry[];
   duplicateGroups: DuplicateGroup[];
   recordTags: RecordTagMap;
+  removedRecords: RemovedRecordBatch[];
   eventCategories: BookmarkCategory[];
   events: LifeEvent[];
   onClose: () => void;
@@ -3123,6 +3337,8 @@ function SettingsPanel({
   onShowDatabasePath: () => void;
   onOpenItem: (item: ArchiveItem) => void;
   onClearScanLog: () => void;
+  onRestoreRemovedBatch: (batchId: string) => void;
+  onRestoreAllRemovedRecords: () => void;
   onReplayIntro: () => void;
   onResetApp: () => void;
   onTestSound: (path: string, volume?: number) => void;
@@ -3299,6 +3515,36 @@ function SettingsPanel({
                 </button>
               ))}
               {duplicateGroups.length === 0 ? <p>중복 의심 기록이 없습니다.</p> : null}
+            </div>
+          </section>
+
+          <section className="tool-card removed-records-card">
+            <strong>최근 제거한 기록</strong>
+            <p>앱에서만 삭제한 기록을 다시 LifeLine에 표시할 수 있습니다. 원본 파일은 건드리지 않습니다.</p>
+            <div className="tool-actions">
+              <button type="button" onClick={onRestoreAllRemovedRecords} disabled={removedRecords.length === 0}>
+                전체 복구
+              </button>
+            </div>
+            <div className="removed-record-list">
+              {removedRecords.slice(0, 12).map((batch) => {
+                const firstItem = batch.items[0];
+                const summary = summarizeRemovedBatch(batch);
+
+                return (
+                  <article key={batch.id}>
+                    <div>
+                      <b>{firstItem ? getRecordTitle(firstItem) : "제거한 기록"}</b>
+                      <span>{summary}</span>
+                      <small>{formatDateTime(batch.removedAt)}</small>
+                    </div>
+                    <button type="button" onClick={() => onRestoreRemovedBatch(batch.id)}>
+                      복구
+                    </button>
+                  </article>
+                );
+              })}
+              {removedRecords.length === 0 ? <p>최근 제거한 기록이 없습니다.</p> : null}
             </div>
           </section>
 
@@ -5611,6 +5857,17 @@ function getDuplicateGroups(items: ArchiveItem[]): DuplicateGroup[] {
     .sort((left, right) => right.items.length - left.items.length);
 }
 
+function summarizeRemovedBatch(batch: RemovedRecordBatch) {
+  const sourceCount = getUniqueSourcePaths(batch.items).length;
+  const date = batch.items.find((item) => item.date !== "unknown")?.date ?? "날짜 미확인";
+  const kindSummary = getKindSummary(batch.items)
+    .slice(0, 2)
+    .map(({ kind, count }) => `${KIND_LABEL[kind]} ${count.toLocaleString()}개`)
+    .join(" · ");
+
+  return `${date} · 파일 ${sourceCount.toLocaleString()}개 · ${kindSummary || "기록"}`;
+}
+
 function getAllTags(tags: RecordTagMap) {
   return [...new Set(Object.values(tags).flat().filter(Boolean))].sort((left, right) => left.localeCompare(right));
 }
@@ -6053,6 +6310,95 @@ function groupSearchHitsByDate(
   });
 }
 
+function searchLifeEvents(query: string, events: LifeEvent[], categories: BookmarkCategory[]) {
+  const normalizedQuery = query.trim().toLocaleLowerCase();
+  if (normalizedQuery.length < 2) return [];
+
+  const hits: LifeEventSearchHit[] = [];
+  for (const event of events) {
+    const category = getBookmarkCategory(event, categories);
+    const fields = [
+      { label: "북마크 제목", value: event.title },
+      { label: "북마크 메모", value: event.description },
+      { label: "북마크 유형", value: category.name },
+      { label: "날짜", value: event.date }
+    ].filter((field) => field.value);
+    const matchedField = fields.find((field) => field.value.toLocaleLowerCase().includes(normalizedQuery));
+    if (!matchedField) continue;
+
+    hits.push({
+      event_id: event.id,
+      date: event.date,
+      title: event.title,
+      matched_in: matchedField.label,
+      snippet: makeSearchSnippet(matchedField.value, normalizedQuery)
+    });
+  }
+
+  return hits.slice(0, 120);
+}
+
+function groupQuickSearchResultsByDate(
+  hits: ArchiveSearchHit[],
+  eventHits: LifeEventSearchHit[],
+  itemByPath: Map<string, ArchiveItem>
+): QuickSearchDateGroup[] {
+  const groups = new Map<string, QuickSearchDateGroup>();
+
+  hits.forEach((hit) => {
+    const item = itemByPath.get(hit.item_path);
+    if (!item || item.date === "unknown") return;
+
+    const group = groups.get(item.date) ?? { date: item.date, hits: [], eventHits: [], items: [] };
+    group.hits.push(hit);
+    if (!group.items.some((groupItem) => groupItem.path === item.path)) {
+      group.items.push(item);
+    }
+    groups.set(item.date, group);
+  });
+
+  eventHits.forEach((hit) => {
+    if (!isFullDate(hit.date)) return;
+    const group = groups.get(hit.date) ?? { date: hit.date, hits: [], eventHits: [], items: [] };
+    group.eventHits.push(hit);
+    groups.set(hit.date, group);
+  });
+
+  return [...groups.values()].sort((left, right) => right.date.localeCompare(left.date));
+}
+
+function summarizeQuickSearchGroup(group: QuickSearchDateGroup) {
+  const counts = new Map<string, number>();
+  group.items.forEach((item) => counts.set(KIND_LABEL[item.kind], (counts.get(KIND_LABEL[item.kind]) ?? 0) + 1));
+  if (group.eventHits.length > 0) counts.set("중요한 날", group.eventHits.length);
+
+  const parts = [...counts.entries()]
+    .sort((left, right) => right[1] - left[1])
+    .slice(0, 3)
+    .map(([label, count]) => `${label} ${count.toLocaleString()}개`);
+
+  return parts.length > 0 ? parts.join(" · ") : "기록이 머문 날짜";
+}
+
+function getQuickSearchSnippet(group: QuickSearchDateGroup) {
+  const hit = group.hits[0];
+  if (hit) return `${hit.matched_in}: ${hit.snippet}`;
+  const eventHit = group.eventHits[0];
+  if (eventHit) return `${eventHit.matched_in}: ${eventHit.snippet}`;
+  return "";
+}
+
+function getPointSearchState(point: TimelinePoint, searchDates: Set<string>, isSearchActive: boolean) {
+  if (!isSearchActive) return "idle";
+  const hasMatch = [...searchDates].some((date) => {
+    if (point.id.length === 4) return date.startsWith(point.id);
+    if (point.id.length === 7) return date.startsWith(point.id);
+    return date === point.id;
+  });
+
+  return hasMatch ? "match" : "dim";
+}
+
 function loadScanLog(): ScanLogEntry[] {
   return loadJsonArray<ScanLogEntry>(LIFE_SCAN_LOG_STORAGE_KEY);
 }
@@ -6069,6 +6415,24 @@ function saveRecordTags(tags: RecordTagMap) {
   window.localStorage.setItem(LIFE_RECORD_TAGS_STORAGE_KEY, JSON.stringify(tags));
 }
 
+function loadRemovedRecords(): RemovedRecordBatch[] {
+  return normalizeRemovedRecords(loadJsonArray<RemovedRecordBatch>(LIFE_REMOVED_RECORDS_STORAGE_KEY));
+}
+
+function saveRemovedRecords(records: RemovedRecordBatch[]) {
+  window.localStorage.setItem(LIFE_REMOVED_RECORDS_STORAGE_KEY, JSON.stringify(normalizeRemovedRecords(records).slice(0, 60)));
+}
+
+function normalizeRemovedRecords(records: RemovedRecordBatch[]) {
+  return records
+    .filter((batch) => batch.id && batch.removedAt && Array.isArray(batch.items) && batch.items.length > 0)
+    .map((batch) => ({
+      id: batch.id,
+      removedAt: batch.removedAt,
+      items: dedupeArchiveItems(batch.items)
+    }));
+}
+
 function clearLocalLifeData() {
   [
     LIFE_PROFILE_STORAGE_KEY,
@@ -6076,7 +6440,8 @@ function clearLocalLifeData() {
     LIFE_EVENT_CATEGORIES_STORAGE_KEY,
     LIFE_SETTINGS_STORAGE_KEY,
     LIFE_SCAN_LOG_STORAGE_KEY,
-    LIFE_RECORD_TAGS_STORAGE_KEY
+    LIFE_RECORD_TAGS_STORAGE_KEY,
+    LIFE_REMOVED_RECORDS_STORAGE_KEY
   ].forEach((key) => window.localStorage.removeItem(key));
 }
 

@@ -409,6 +409,110 @@ h2 {
   width: min(420px, 38vw);
 }
 
+.quick-search {
+  position: relative;
+  width: min(300px, 25vw);
+}
+
+.quick-search input {
+  width: 100%;
+  border: 1px solid rgba(228, 179, 99, 0.12);
+  border-radius: 999px;
+  padding: 12px 42px 12px 16px;
+  color: #f7ffe9;
+  background: rgba(5, 10, 7, 0.46);
+  box-shadow: 0 18px 70px rgba(0, 0, 0, 0.2);
+  outline: none;
+  backdrop-filter: blur(16px);
+  transition:
+    border-color 200ms ease,
+    box-shadow 200ms ease,
+    background 200ms ease;
+}
+
+.quick-search input:focus {
+  border-color: rgba(228, 179, 99, 0.34);
+  background: rgba(7, 12, 9, 0.72);
+  box-shadow:
+    0 20px 80px rgba(0, 0, 0, 0.26),
+    0 0 34px rgba(228, 179, 99, 0.12);
+}
+
+.quick-search > button {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 999px;
+  color: rgba(248, 232, 198, 0.72);
+  background: rgba(255, 255, 255, 0.06);
+  transform: translateY(-50%);
+}
+
+.quick-search-panel {
+  position: absolute;
+  z-index: 45;
+  top: calc(100% + 12px);
+  right: 0;
+  display: grid;
+  width: min(440px, calc(100vw - 64px));
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid rgba(228, 179, 99, 0.16);
+  border-radius: 24px;
+  background:
+    radial-gradient(circle at 16% 0%, rgba(228, 179, 99, 0.1), transparent 38%),
+    rgba(5, 10, 7, 0.9);
+  box-shadow: 0 28px 90px rgba(0, 0, 0, 0.42);
+  backdrop-filter: blur(24px);
+  animation: chatPanelIn 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.quick-search-panel > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.quick-search-panel strong {
+  color: #f8e8c6;
+  font-size: 0.86rem;
+}
+
+.quick-search-panel > div button,
+.quick-search-panel > button {
+  border: 1px solid rgba(228, 179, 99, 0.12);
+  border-radius: 16px;
+  color: #f8e8c6;
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.quick-search-panel > div button {
+  padding: 7px 10px;
+  font-weight: 900;
+}
+
+.quick-search-panel > button {
+  display: grid;
+  gap: 4px;
+  padding: 11px 12px;
+  text-align: left;
+}
+
+.quick-search-panel b {
+  color: #fff1cc;
+}
+
+.quick-search-panel span,
+.quick-search-panel p,
+.quick-search-panel small {
+  color: rgba(239, 247, 232, 0.54);
+  line-height: 1.45;
+}
+
 .path-toggle {
   display: grid;
   width: 100%;
@@ -712,7 +816,8 @@ h2 {
 
 .tool-result-list,
 .scan-log-list,
-.tool-chip-list {
+.tool-chip-list,
+.removed-record-list {
   display: grid;
   gap: 8px;
   max-height: 260px;
@@ -728,6 +833,39 @@ h2 {
 
 .tool-result-list.compact {
   max-height: 190px;
+}
+
+.removed-record-list article {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  border: 1px solid rgba(228, 179, 99, 0.1);
+  border-radius: 16px;
+  padding: 11px 12px;
+  background: rgba(0, 0, 0, 0.16);
+}
+
+.removed-record-list article div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.removed-record-list b {
+  overflow: hidden;
+  color: #f8e8c6;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.removed-record-list button {
+  border: 1px solid rgba(228, 179, 99, 0.16);
+  border-radius: 999px;
+  padding: 8px 11px;
+  color: #f8e8c6;
+  background: rgba(228, 179, 99, 0.08);
+  font-weight: 900;
 }
 
 .bookmark-category-card {
@@ -2971,6 +3109,24 @@ h2 {
 .time-signal[data-page-visible="false"] {
   opacity: 0;
   pointer-events: none;
+}
+
+.time-signal[data-search-state="dim"]:not([data-birth="true"]) {
+  opacity: 0.24;
+  filter: saturate(0.5) brightness(0.72);
+}
+
+.time-signal[data-search-state="match"] .signal-core {
+  box-shadow:
+    0 0 0 12px rgba(248, 232, 198, 0.12),
+    0 0 34px rgba(248, 232, 198, 0.86),
+    0 0 92px rgba(228, 179, 99, 0.4);
+}
+
+.time-signal[data-search-state="match"] .signal-label,
+.time-signal[data-search-state="match"] .signal-count {
+  color: #fff6d8;
+  text-shadow: 0 0 18px rgba(228, 179, 99, 0.46);
 }
 
 .time-signal[data-heat="low"]:not([data-birth="true"]) .signal-core {
@@ -5984,6 +6140,16 @@ h2 {
   }
 
   .path-control {
+    width: 100%;
+  }
+
+  .quick-search {
+    width: 100%;
+  }
+
+  .quick-search-panel {
+    left: 0;
+    right: auto;
     width: 100%;
   }
 
