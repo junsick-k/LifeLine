@@ -1743,7 +1743,7 @@ function App() {
   function startLifeWithProfile(nextProfile: LifeProfile) {
     saveLifeProfile(nextProfile);
     setProfile(nextProfile);
-    setIntroState("intro");
+    setIntroState(settings.showIntroOnLaunch ? "intro" : "ready");
   }
 
   if (introState === "setup") {
@@ -1862,7 +1862,10 @@ function App() {
         <TodayMemoriesPanel
           memories={todayMemories}
           onClose={() => setIsTodayMemoriesOpen(false)}
-          onOpenItem={(item) => openArchiveItemDate(item, { backDestination: "today" })}
+          onOpenItem={(item) => {
+            playAppSound(SOUND_PATHS.timelineSelect, 0.38);
+            openArchiveItemDate(item, { backDestination: "today" });
+          }}
         />
       ) : null}
 
@@ -2491,7 +2494,7 @@ function TodayMemoriesPanel({
           <div>
             <p className="kicker">MEMORY</p>
             <h2>오늘의 기억</h2>
-            <p>오늘과 같은 날짜에 남아 있는 예전 기록입니다.</p>
+            <p>오늘이라는 날짜에 겹쳐진 지난 시간들.</p>
           </div>
           <button type="button" onClick={onClose}>
             닫기
@@ -2506,10 +2509,11 @@ function TodayMemoriesPanel({
               onClick={() => onOpenItem(group.items[0])}
             >
               <strong>{group.label}</strong>
-              <span>{group.date} · {group.items.length.toLocaleString()}개</span>
+              <span>{formatKoreanDate(group.date)}</span>
+              <small>{summarizeTodayMemoryItems(group.items)}</small>
             </button>
           ))}
-          {memories.length === 0 ? <p>오늘과 같은 날짜의 예전 기록은 아직 없습니다.</p> : null}
+          {memories.length === 0 ? <p>오늘과 같은 날짜에 남아 있는 지난 기록은 아직 없습니다.</p> : null}
         </div>
       </section>
     </div>
@@ -4884,6 +4888,23 @@ function groupTodayMemoriesByYearsAgo(items: ArchiveItem[]) {
       items: groupItems.sort((left, right) => left.kind.localeCompare(right.kind))
     }))
     .sort((left, right) => left.yearsAgo - right.yearsAgo);
+}
+
+function summarizeTodayMemoryItems(items: ArchiveItem[]) {
+  const counts = new Map<ArchiveKind, number>();
+
+  items.forEach((item) => {
+    counts.set(item.kind, (counts.get(item.kind) ?? 0) + 1);
+  });
+
+  const parts = [...counts.entries()]
+    .sort((left, right) => right[1] - left[1])
+    .slice(0, 3)
+    .map(([kind, count]) => `${KIND_LABEL[kind]} ${count.toLocaleString()}개`);
+
+  if (parts.length === 0) return "기록 없음";
+  const extraCount = counts.size - parts.length;
+  return extraCount > 0 ? `${parts.join(", ")} 외 ${extraCount}종` : parts.join(", ");
 }
 
 function getYearsAgo(date: string) {
