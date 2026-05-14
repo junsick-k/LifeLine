@@ -11,7 +11,6 @@ type TimelineMode = "year" | "month" | "day";
 type TimelineView = "line" | "calendar";
 type LifeViewMode = "travel" | "map";
 type TransitionDirection = "forward" | "backward";
-type BackDestination = "home" | "today";
 type TimelineHeatLevel = "empty" | "low" | "medium" | "high" | "peak";
 type RecordIconId =
   | "photo"
@@ -130,6 +129,7 @@ type BackupPayload = {
   archive: ArchiveState;
   profile: LifeProfile | null;
   events: LifeEvent[];
+  eventCategories: BookmarkCategory[];
   settings: AppSettings;
   scanLog: ScanLogEntry[];
   recordTags: RecordTagMap;
@@ -142,6 +142,20 @@ type DuplicateGroup = {
   name: string;
   size: number;
   items: ArchiveItem[];
+};
+
+type LifeStatsTarget = {
+  type: "date" | "month" | "year";
+  value: string;
+};
+
+type LifeStatsCard = {
+  id: string;
+  title: string;
+  value: string;
+  note: string;
+  target: LifeStatsTarget | null;
+  tone: "gold" | "blue" | "green" | "pink" | "muted";
 };
 
 type DeleteRequest = {
@@ -304,6 +318,16 @@ type LifeProfile = {
 
 type AppIntroState = "setup" | "intro" | "ready";
 type LifeEventScope = "major" | "minor";
+type BackDestination = "home" | "today" | "stats";
+
+type BookmarkCategory = {
+  id: string;
+  name: string;
+  color: string;
+  isDefault: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
 
 type LifeEvent = {
   id: string;
@@ -312,6 +336,7 @@ type LifeEvent = {
   description: string;
   importance: number;
   scope?: LifeEventScope;
+  categoryId?: string;
   createdAt: string;
 };
 
@@ -320,11 +345,55 @@ const DRILL_DURATION_MS = 360;
 const DIARY_PENDING_EXCERPT = "Diary analysis pending.";
 const LIFE_PROFILE_STORAGE_KEY = "lifeline-profile";
 const LIFE_EVENTS_STORAGE_KEY = "lifeline-events";
+const LIFE_EVENT_CATEGORIES_STORAGE_KEY = "lifeline-event-categories";
 const LIFE_SETTINGS_STORAGE_KEY = "lifeline-settings";
 const LIFE_SCAN_LOG_STORAGE_KEY = "lifeline-scan-log";
 const LIFE_RECORD_TAGS_STORAGE_KEY = "lifeline-record-tags";
 const INTRO_DURATION_MS = 11200;
 const DEFAULT_DIARY_PATTERNS = ["diary", "journal", "haema", "일기", "yyyy-mm", "yyyymm", "yy-mm-dd"];
+const DEFAULT_BOOKMARK_CATEGORY_ID = "other";
+const DEFAULT_BOOKMARK_CATEGORIES: BookmarkCategory[] = [
+  {
+    id: "meeting",
+    name: "만남",
+    color: "#e7b870",
+    isDefault: true,
+    createdAt: "system",
+    updatedAt: "system"
+  },
+  {
+    id: "travel",
+    name: "여행",
+    color: "#6bc8b4",
+    isDefault: true,
+    createdAt: "system",
+    updatedAt: "system"
+  },
+  {
+    id: "school",
+    name: "입학/졸업",
+    color: "#7fa8df",
+    isDefault: true,
+    createdAt: "system",
+    updatedAt: "system"
+  },
+  {
+    id: "anniversary",
+    name: "기념일",
+    color: "#e7a9ba",
+    isDefault: true,
+    createdAt: "system",
+    updatedAt: "system"
+  },
+  {
+    id: DEFAULT_BOOKMARK_CATEGORY_ID,
+    name: "기타",
+    color: "#a8a89d",
+    isDefault: true,
+    createdAt: "system",
+    updatedAt: "system"
+  }
+];
 
 const DEFAULT_SETTINGS: AppSettings = {
   soundEnabled: true,
@@ -595,11 +664,13 @@ function App() {
   const [filter, setFilter] = useState<ArchiveFilter>(EMPTY_FILTER);
   const [isFilterOpen, setIsFilterOpen] = useState(false);
   const [isEventPanelOpen, setIsEventPanelOpen] = useState(false);
+  const [isStatsOpen, setIsStatsOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isTodayMemoriesOpen, setIsTodayMemoriesOpen] = useState(false);
   const [isUnknownFilesOpen, setIsUnknownFilesOpen] = useState(false);
   const [deleteRequest, setDeleteRequest] = useState<DeleteRequest | null>(null);
   const [lifeEvents, setLifeEvents] = useState<LifeEvent[]>(() => loadLifeEvents());
+  const [eventCategories, setEventCategories] = useState<BookmarkCategory[]>(() => loadBookmarkCategories());
   const [settings, setSettings] = useState<AppSettings>(() => loadAppSettings());
   const [scanLog, setScanLog] = useState<ScanLogEntry[]>(() => loadScanLog());
   const [recordTags, setRecordTags] = useState<RecordTagMap>(() => loadRecordTags());
@@ -754,6 +825,10 @@ function App() {
   useEffect(() => {
     saveLifeEvents(lifeEvents);
   }, [lifeEvents]);
+
+  useEffect(() => {
+    saveBookmarkCategories(eventCategories);
+  }, [eventCategories]);
 
   useEffect(() => {
     saveAppSettings(settings);
@@ -948,6 +1023,7 @@ function App() {
 
   const duplicateGroups = useMemo(() => getDuplicateGroups(items), [items]);
   const todayMemories = useMemo(() => getTodayMemories(items), [items]);
+  const lifeStats = useMemo(() => buildLifeStats(items, lifeEvents, profile), [items, lifeEvents, profile]);
   const activeFilterCount = getActiveFilterCount(filter);
   const isExpandedYearTimeline = mode === "year" && timelineView === "line" && points.length > 14;
   const timelineTravelPageCount = isExpandedYearTimeline ? Math.max(2, Math.ceil(points.length / 12)) : 1;
@@ -997,6 +1073,7 @@ function App() {
     setIsSettingsOpen(false);
     setIsFilterOpen(false);
     setIsEventPanelOpen(false);
+    setIsStatsOpen(false);
     setIsTodayMemoriesOpen(false);
     setIsUnknownFilesOpen(false);
     setTransitionDirection("forward");
@@ -1082,11 +1159,13 @@ function App() {
     setFilter(EMPTY_FILTER);
     setIsFilterOpen(false);
     setIsEventPanelOpen(false);
+    setIsStatsOpen(false);
     setIsSettingsOpen(false);
     setIsTodayMemoriesOpen(false);
     setIsUnknownFilesOpen(false);
     setDeleteRequest(null);
     setLifeEvents([]);
+    setEventCategories(DEFAULT_BOOKMARK_CATEGORIES);
     setSettings(DEFAULT_SETTINGS);
     setScanLog([]);
     setRecordTags({});
@@ -1370,7 +1449,8 @@ function App() {
   function openEventDate(event: LifeEvent) {
     if (!isFullDate(event.date)) return;
     playAppSound(SOUND_PATHS.timelineSelect, 0.38);
-    setBackDestination("home");
+    setIsStatsOpen(false);
+    setBackDestination(isStatsOpen ? "stats" : "home");
 
     if (drillTimer.current) {
       window.clearTimeout(drillTimer.current);
@@ -1411,6 +1491,8 @@ function App() {
       if (backDestination) {
         if (backDestination === "today") {
           setIsTodayMemoriesOpen(true);
+        } else if (backDestination === "stats") {
+          setIsStatsOpen(true);
         }
         setBackDestination(null);
         setMode("year");
@@ -1418,6 +1500,16 @@ function App() {
         setSelectedYear(null);
         setSelectedMonth(null);
       }
+      return;
+    }
+
+    if (backDestination === "stats" && (mode === "day" || mode === "month")) {
+      setBackDestination(null);
+      setIsStatsOpen(true);
+      setMode("year");
+      setTimelineView("line");
+      setSelectedYear(null);
+      setSelectedMonth(null);
       return;
     }
 
@@ -1445,6 +1537,7 @@ function App() {
     setSelectedMonth(null);
     setSelectedPoint(null);
     setBackDestination(null);
+    setIsStatsOpen(false);
   }
 
   function switchLifeViewMode(nextMode: LifeViewMode) {
@@ -1490,6 +1583,7 @@ function App() {
         {
           ...event,
           scope: event.scope ?? "major",
+          categoryId: normalizeBookmarkCategoryId(event.categoryId, eventCategories),
           id: createLifeEventId(),
           createdAt: new Date().toISOString()
         }
@@ -1502,7 +1596,7 @@ function App() {
     setLifeEvents((currentEvents) => currentEvents.filter((event) => event.id !== id));
   }
 
-  function updateLifeEvent(id: string, updates: Pick<LifeEvent, "title" | "description">) {
+  function updateLifeEvent(id: string, updates: Pick<LifeEvent, "title" | "description"> & { categoryId?: string }) {
     const title = updates.title.trim();
     if (!title) {
       setStatus("중요한 날 이름은 비워둘 수 없습니다.");
@@ -1515,7 +1609,8 @@ function App() {
           ? {
               ...event,
               title,
-              description: updates.description.trim()
+              description: updates.description.trim(),
+              categoryId: normalizeBookmarkCategoryId(updates.categoryId ?? event.categoryId, eventCategories)
             }
           : event
       )
@@ -1523,9 +1618,110 @@ function App() {
     setStatus("중요한 날 이름을 수정했습니다.");
   }
 
+  function addBookmarkCategory(name: string, color: string) {
+    const trimmedName = name.trim();
+    if (!trimmedName) return;
+
+    setEventCategories((currentCategories) => {
+      if (currentCategories.some((category) => category.name.toLocaleLowerCase() === trimmedName.toLocaleLowerCase())) {
+        setStatus("이미 있는 북마크 유형입니다.");
+        return currentCategories;
+      }
+
+      const now = new Date().toISOString();
+      return [
+        ...currentCategories,
+        {
+          id: `custom-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          name: trimmedName,
+          color: normalizeEventColor(color),
+          isDefault: false,
+          createdAt: now,
+          updatedAt: now
+        }
+      ];
+    });
+  }
+
+  function updateBookmarkCategory(id: string, updates: Pick<BookmarkCategory, "name" | "color">) {
+    const trimmedName = updates.name.trim();
+    if (!trimmedName) return;
+
+    setEventCategories((currentCategories) =>
+      currentCategories.map((category) =>
+        category.id === id
+          ? {
+              ...category,
+              name: trimmedName,
+              color: normalizeEventColor(updates.color),
+              updatedAt: new Date().toISOString()
+            }
+          : category
+      )
+    );
+  }
+
+  function removeBookmarkCategory(id: string) {
+    const category = eventCategories.find((candidate) => candidate.id === id);
+    if (!category || category.isDefault) {
+      setStatus("기본 북마크 유형은 삭제할 수 없습니다.");
+      return;
+    }
+
+    const usedCount = lifeEvents.filter((event) => event.categoryId === id).length;
+    if (
+      usedCount > 0 &&
+      !window.confirm(`${category.name} 유형을 사용 중인 중요한 날 ${usedCount}개를 기타로 옮길까요?`)
+    ) {
+      return;
+    }
+
+    setLifeEvents((currentEvents) =>
+      currentEvents.map((event) =>
+        event.categoryId === id ? { ...event, categoryId: DEFAULT_BOOKMARK_CATEGORY_ID } : event
+      )
+    );
+    setEventCategories((currentCategories) => currentCategories.filter((candidate) => candidate.id !== id));
+  }
+
+  function openStatsTarget(target: LifeStatsTarget) {
+    playAppSound(SOUND_PATHS.timelineSelect, 0.38);
+    setIsStatsOpen(false);
+    setBackDestination("stats");
+    setTransitionDirection("forward");
+    setDrillTransition(null);
+    setTimelineView("line");
+    setLifeViewMode("travel");
+
+    if (target.type === "date") {
+      const [year, month] = target.value.split("-");
+      const dayItems = items.filter((item) => item.date === target.value);
+      setSelectedYear(year);
+      setSelectedMonth(month);
+      setMode("day");
+      setSelectedPoint(buildDatePoint(target.value, dayItems, profile?.birthDate));
+      return;
+    }
+
+    if (target.type === "month") {
+      const [year, month] = target.value.split("-");
+      setSelectedYear(year);
+      setSelectedMonth(month);
+      setMode("day");
+      setSelectedPoint(null);
+      return;
+    }
+
+    setSelectedYear(target.value);
+    setSelectedMonth(null);
+    setMode("month");
+    setSelectedPoint(null);
+  }
+
   function openArchiveItemDate(item: ArchiveItem, options?: { backDestination?: BackDestination }) {
     setIsSettingsOpen(false);
     setIsTodayMemoriesOpen(false);
+    setIsStatsOpen(false);
     setBackDestination(options?.backDestination ?? null);
 
     if (item.date === "unknown") {
@@ -1592,6 +1788,7 @@ function App() {
       archive: { folders: scannedFolders, items },
       profile,
       events: lifeEvents,
+      eventCategories,
       settings: sanitizeSettingsForBackup(settings),
       scanLog,
       recordTags
@@ -1625,7 +1822,9 @@ function App() {
 
     setItems(restoredItems);
     setScannedFolders(backup.archive.folders);
-    setLifeEvents(backup.events ?? []);
+    const restoredCategories = normalizeBookmarkCategories(backup.eventCategories);
+    setEventCategories(restoredCategories);
+    setLifeEvents(normalizeLifeEvents(backup.events ?? [], restoredCategories));
     setSettings(normalizeAppSettings(backup.settings));
     setScanLog(backup.scanLog ?? []);
     setRecordTags(backup.recordTags ?? {});
@@ -1827,6 +2026,7 @@ function App() {
       {isEventPanelOpen ? (
         <EventPanel
           scope={mode === "year" ? "major" : "minor"}
+          categories={eventCategories}
           onAdd={(event) => {
             addLifeEvent(event);
             setIsEventPanelOpen(false);
@@ -1843,8 +2043,13 @@ function App() {
           scanLog={scanLog}
           duplicateGroups={duplicateGroups}
           recordTags={recordTags}
+          eventCategories={eventCategories}
+          events={lifeEvents}
           onClose={() => setIsSettingsOpen(false)}
           onSettingsChange={(partialSettings) => setSettings((currentSettings) => ({ ...currentSettings, ...partialSettings }))}
+          onAddBookmarkCategory={addBookmarkCategory}
+          onUpdateBookmarkCategory={updateBookmarkCategory}
+          onRemoveBookmarkCategory={removeBookmarkCategory}
           onExportBackup={exportBackup}
           onImportBackup={importBackup}
           onImportCalendarIcs={importCalendarIcs}
@@ -1866,6 +2071,17 @@ function App() {
             playAppSound(SOUND_PATHS.timelineSelect, 0.38);
             openArchiveItemDate(item, { backDestination: "today" });
           }}
+        />
+      ) : null}
+
+      {isStatsOpen ? (
+        <LifeStatsPanel
+          stats={lifeStats}
+          events={lifeEvents}
+          categories={eventCategories}
+          onClose={() => setIsStatsOpen(false)}
+          onOpenTarget={openStatsTarget}
+          onOpenEvent={openEventDate}
         />
       ) : null}
 
@@ -1898,6 +2114,7 @@ function App() {
             point={selectedPoint}
             allItems={items}
             events={getEventsForPoint(selectedPoint, lifeEvents)}
+            eventCategories={eventCategories}
             recordTags={recordTags}
             onBack={goBack}
             onAddEvent={addLifeEvent}
@@ -1936,6 +2153,13 @@ function App() {
                 onClick={() => setIsFilterOpen(true)}
               >
                 필터{activeFilterCount > 0 ? ` ${activeFilterCount}` : ""}
+              </button>
+              <button
+                type="button"
+                className="view-toggle"
+                onClick={() => setIsStatsOpen(true)}
+              >
+                흔적
               </button>
               <button
                 type="button"
@@ -1989,6 +2213,7 @@ function App() {
               <LifeMapView
                 points={points}
                 events={lifeEvents}
+                categories={eventCategories}
                 onSelect={selectPoint}
                 onOpenDate={openEventDate}
               />
@@ -2022,6 +2247,7 @@ function App() {
                 {mode === "year" || mode === "month" || mode === "day" ? (
                   <TimelineEventMarkers
                     events={lifeEvents}
+                    categories={eventCategories}
                     points={points}
                     mode={mode}
                     selectedYear={selectedYear}
@@ -2189,6 +2415,7 @@ function BirthIntro({
 
 function TimelineEventMarkers({
   events,
+  categories,
   points,
   mode,
   selectedYear,
@@ -2197,6 +2424,7 @@ function TimelineEventMarkers({
   onOpenDate
 }: {
   events: LifeEvent[];
+  categories: BookmarkCategory[];
   points: TimelinePoint[];
   mode: TimelineMode;
   selectedYear: string | null;
@@ -2215,6 +2443,7 @@ function TimelineEventMarkers({
         const displayPosition =
           travelPageCount > 1 ? getTimelineDisplayPosition(position, travelPage, travelPageCount) : position;
         if (!isTimelineDisplayPositionVisible(displayPosition)) return null;
+        const category = getBookmarkCategory(event, categories);
 
         return (
           <span
@@ -2224,12 +2453,12 @@ function TimelineEventMarkers({
             data-side={side}
             data-tone={tone}
             key={event.id}
-            style={{ left: `${displayPosition}%`, "--event-index": index } as CSSProperties}
+            style={{ left: `${displayPosition}%`, "--event-index": index, "--event-color": category.color } as CSSProperties}
           >
             <i />
             <button type="button" className="event-branch-text" onClick={() => onOpenDate(event)}>
               <strong>{event.title}</strong>
-              <small>{event.date.slice(5)}</small>
+              <small>{event.date.slice(5)} · {category.name}</small>
             </button>
           </span>
         );
@@ -2241,11 +2470,13 @@ function TimelineEventMarkers({
 function LifeMapView({
   points,
   events,
+  categories,
   onSelect,
   onOpenDate
 }: {
   points: TimelinePoint[];
   events: LifeEvent[];
+  categories: BookmarkCategory[];
   onSelect: (point: TimelinePoint) => void;
   onOpenDate: (event: LifeEvent) => void;
 }) {
@@ -2313,6 +2544,7 @@ function LifeMapView({
         {importantEvents.slice(0, 14).map((event, index) => {
           const position = getLifeMapEventPosition(points, event.date);
           if (position === null) return null;
+          const category = getBookmarkCategory(event, categories);
 
           return (
             <button
@@ -2324,7 +2556,8 @@ function LifeMapView({
               style={{
                 left: `${position}%`,
                 "--event-index": index,
-                "--event-line-length": `${getLifeMapEventLength(index)}px`
+                "--event-line-length": `${getLifeMapEventLength(index)}px`,
+                "--event-color": category.color
               } as CSSProperties}
               data-side={getLifeMapEventSide(index)}
               aria-label={`${event.date} ${event.title}`}
@@ -2333,7 +2566,7 @@ function LifeMapView({
               <em aria-hidden="true" />
               <span>
                 <strong>{event.title}</strong>
-                <small>{formatEventDateShort(event.date)}</small>
+                <small>{formatEventDateShort(event.date)} · {category.name}</small>
               </span>
             </button>
           );
@@ -2515,6 +2748,89 @@ function TodayMemoriesPanel({
           ))}
           {memories.length === 0 ? <p>오늘과 같은 날짜에 남아 있는 지난 기록은 아직 없습니다.</p> : null}
         </div>
+      </section>
+    </div>
+  );
+}
+
+function LifeStatsPanel({
+  stats,
+  events,
+  categories,
+  onClose,
+  onOpenTarget,
+  onOpenEvent
+}: {
+  stats: LifeStatsCard[];
+  events: LifeEvent[];
+  categories: BookmarkCategory[];
+  onClose: () => void;
+  onOpenTarget: (target: LifeStatsTarget) => void;
+  onOpenEvent: (event: LifeEvent) => void;
+}) {
+  const sortedEvents = [...events].sort((left, right) => right.date.localeCompare(left.date));
+
+  return (
+    <div className="filter-backdrop" onPointerDown={onClose}>
+      <section className="filter-panel stats-panel" aria-label="내 시간의 흔적" onPointerDown={(event) => event.stopPropagation()}>
+        <div className="filter-panel-head">
+          <div>
+            <p className="kicker">TRACE</p>
+            <h2>내 시간의 흔적</h2>
+            <p>숫자보다는, 유난히 빛이 오래 머문 순간들을 조용히 모았습니다.</p>
+          </div>
+          <button type="button" onClick={onClose}>
+            닫기
+          </button>
+        </div>
+
+        <div className="stats-card-grid">
+          {stats.map((card) => (
+            <button
+              type="button"
+              className="stats-card"
+              data-tone={card.tone}
+              key={card.id}
+              onClick={() => card.target && onOpenTarget(card.target)}
+              disabled={!card.target}
+            >
+              <span>{card.title}</span>
+              <strong>{card.value}</strong>
+              <small>{card.note}</small>
+            </button>
+          ))}
+        </div>
+
+        {stats.length === 0 ? (
+          <p className="stats-empty">아직 통계로 묶을 만큼의 기록이 충분하지 않습니다.</p>
+        ) : null}
+
+        <section className="stats-bookmark-section">
+          <div>
+            <p className="kicker">BOOKMARKS</p>
+            <h3>중요한 날</h3>
+          </div>
+          <div className="stats-bookmark-list">
+            {sortedEvents.slice(0, 12).map((event) => {
+              const category = getBookmarkCategory(event, categories);
+
+              return (
+                <button
+                  type="button"
+                  key={event.id}
+                  style={{ "--category-color": category.color } as CSSProperties}
+                  onClick={() => onOpenEvent(event)}
+                >
+                  <i className="event-category-dot" aria-hidden="true" />
+                  <b>{event.title}</b>
+                  <span>{formatKoreanDate(event.date)} · {category.name}</span>
+                  {event.description ? <small>{event.description}</small> : null}
+                </button>
+              );
+            })}
+            {sortedEvents.length === 0 ? <p>아직 중요한 날이 없습니다.</p> : null}
+          </div>
+        </section>
       </section>
     </div>
   );
@@ -2769,8 +3085,13 @@ function SettingsPanel({
   scanLog,
   duplicateGroups,
   recordTags,
+  eventCategories,
+  events,
   onClose,
   onSettingsChange,
+  onAddBookmarkCategory,
+  onUpdateBookmarkCategory,
+  onRemoveBookmarkCategory,
   onExportBackup,
   onImportBackup,
   onImportCalendarIcs,
@@ -2788,8 +3109,13 @@ function SettingsPanel({
   scanLog: ScanLogEntry[];
   duplicateGroups: DuplicateGroup[];
   recordTags: RecordTagMap;
+  eventCategories: BookmarkCategory[];
+  events: LifeEvent[];
   onClose: () => void;
   onSettingsChange: (settings: Partial<AppSettings>) => void;
+  onAddBookmarkCategory: (name: string, color: string) => void;
+  onUpdateBookmarkCategory: (id: string, updates: Pick<BookmarkCategory, "name" | "color">) => void;
+  onRemoveBookmarkCategory: (id: string) => void;
   onExportBackup: () => void;
   onImportBackup: () => void;
   onImportCalendarIcs: () => void;
@@ -2989,6 +3315,14 @@ function SettingsPanel({
             </div>
           </section>
 
+          <BookmarkCategorySettings
+            categories={eventCategories}
+            events={events}
+            onAdd={onAddBookmarkCategory}
+            onUpdate={onUpdateBookmarkCategory}
+            onRemove={onRemoveBookmarkCategory}
+          />
+
           <section className="tool-card tool-card-wide">
             <strong>스캔 로그</strong>
             <p>최근 스캔에서 인식/미확인/실패한 파일입니다. 현재 {items.length.toLocaleString()}개 기록, {scannedFolders.length.toLocaleString()}개 폴더가 적용 중입니다.</p>
@@ -3052,6 +3386,94 @@ function SettingsPanel({
   );
 }
 
+function BookmarkCategorySettings({
+  categories,
+  events,
+  onAdd,
+  onUpdate,
+  onRemove
+}: {
+  categories: BookmarkCategory[];
+  events: LifeEvent[];
+  onAdd: (name: string, color: string) => void;
+  onUpdate: (id: string, updates: Pick<BookmarkCategory, "name" | "color">) => void;
+  onRemove: (id: string) => void;
+}) {
+  const [newName, setNewName] = useState("");
+  const [newColor, setNewColor] = useState("#7fb7d8");
+
+  function submitCategory(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmedName = newName.trim();
+    if (!trimmedName) return;
+
+    onAdd(trimmedName, newColor);
+    setNewName("");
+  }
+
+  return (
+    <section className="tool-card tool-card-wide bookmark-category-card">
+      <strong>중요한 날 유형</strong>
+      <p>중요한 날을 만남, 여행, 기념일처럼 조용한 색으로 나눠둘 수 있습니다.</p>
+      <div className="bookmark-category-list">
+        {categories.map((category) => {
+          const usedCount = events.filter((event) => normalizeBookmarkCategoryId(event.categoryId, categories) === category.id).length;
+
+          return (
+            <BookmarkCategoryRow
+              category={category}
+              key={category.id}
+              usedCount={usedCount}
+              onUpdate={onUpdate}
+              onRemove={onRemove}
+            />
+          );
+        })}
+      </div>
+      <form className="bookmark-category-add" onSubmit={submitCategory}>
+        <input value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="새 유형 이름" />
+        <input type="color" value={newColor} onChange={(event) => setNewColor(event.target.value)} aria-label="유형 색상" />
+        <button type="submit">유형 추가</button>
+      </form>
+    </section>
+  );
+}
+
+function BookmarkCategoryRow({
+  category,
+  usedCount,
+  onUpdate,
+  onRemove
+}: {
+  category: BookmarkCategory;
+  usedCount: number;
+  onUpdate: (id: string, updates: Pick<BookmarkCategory, "name" | "color">) => void;
+  onRemove: (id: string) => void;
+}) {
+  const [name, setName] = useState(category.name);
+  const [color, setColor] = useState(category.color);
+
+  useEffect(() => {
+    setName(category.name);
+    setColor(category.color);
+  }, [category.color, category.name]);
+
+  return (
+    <article className="bookmark-category-row" style={{ "--category-color": category.color } as CSSProperties}>
+      <span className="bookmark-category-swatch" />
+      <input value={name} onChange={(event) => setName(event.target.value)} disabled={category.isDefault} />
+      <input type="color" value={color} onChange={(event) => setColor(event.target.value)} aria-label={`${category.name} 색상`} />
+      <small>{usedCount.toLocaleString()}개</small>
+      <button type="button" onClick={() => onUpdate(category.id, { name, color })}>
+        저장
+      </button>
+      <button type="button" className="ghost-button" onClick={() => onRemove(category.id)} disabled={category.isDefault}>
+        삭제
+      </button>
+    </article>
+  );
+}
+
 function ImportGuideModal({ guide, onClose }: { guide: ImportGuide; onClose: () => void }) {
   return createPortal(
     <div className="import-guide-backdrop" onPointerDown={onClose}>
@@ -3081,16 +3503,19 @@ function ImportGuideModal({ guide, onClose }: { guide: ImportGuide; onClose: () 
 
 function EventPanel({
   scope,
+  categories,
   onAdd,
   onClose
 }: {
   scope: LifeEventScope;
+  categories: BookmarkCategory[];
   onAdd: (event: Omit<LifeEvent, "id" | "createdAt">) => void;
   onClose: () => void;
 }) {
   const [date, setDate] = useState(toDateInputValue(new Date()));
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
+  const [categoryId, setCategoryId] = useState(DEFAULT_BOOKMARK_CATEGORY_ID);
   const [error, setError] = useState("");
 
   function submitEvent(event: FormEvent<HTMLFormElement>) {
@@ -3112,7 +3537,8 @@ function EventPanel({
       title: trimmedTitle,
       description: description.trim(),
       importance: scope === "major" ? 2 : 1,
-      scope
+      scope,
+      categoryId: normalizeBookmarkCategoryId(categoryId, categories)
     });
   }
 
@@ -3150,6 +3576,16 @@ function EventPanel({
             <span>메모</span>
             <input value={description} onChange={(event) => setDescription(event.target.value)} placeholder="짧게 남기기" />
           </label>
+          <label className="filter-field">
+            <span>유형</span>
+            <select value={categoryId} onChange={(event) => setCategoryId(event.target.value)}>
+              {categories.map((category) => (
+                <option value={category.id} key={category.id}>
+                  {category.name}
+                </option>
+              ))}
+            </select>
+          </label>
           {error ? <strong className="event-panel-error">{error}</strong> : null}
           <div className="filter-panel-foot">
             <span>{scopeDescription}</span>
@@ -3170,6 +3606,7 @@ function DayDetail({
   point,
   allItems,
   events,
+  eventCategories,
   recordTags,
   onBack,
   onAddEvent,
@@ -3182,10 +3619,11 @@ function DayDetail({
   point: TimelinePoint;
   allItems: ArchiveItem[];
   events: LifeEvent[];
+  eventCategories: BookmarkCategory[];
   recordTags: RecordTagMap;
   onBack: () => void;
   onAddEvent: (event: Omit<LifeEvent, "id" | "createdAt">) => void;
-  onUpdateEvent: (id: string, updates: Pick<LifeEvent, "title" | "description">) => void;
+  onUpdateEvent: (id: string, updates: Pick<LifeEvent, "title" | "description"> & { categoryId?: string }) => void;
   onRemoveEvent: (id: string) => void;
   onAddTag: (item: ArchiveItem, tag: string) => void;
   onRemoveTag: (item: ArchiveItem, tag: string) => void;
@@ -3196,6 +3634,7 @@ function DayDetail({
   const [isEventFormOpen, setIsEventFormOpen] = useState(false);
   const [eventTitle, setEventTitle] = useState("");
   const [eventDescription, setEventDescription] = useState("");
+  const [eventCategoryId, setEventCategoryId] = useState(DEFAULT_BOOKMARK_CATEGORY_ID);
   const [isSelectionMode, setIsSelectionMode] = useState(false);
   const [selectedSourcePaths, setSelectedSourcePaths] = useState<string[]>([]);
   const [lastSelectedSourcePath, setLastSelectedSourcePath] = useState<string | null>(null);
@@ -3478,10 +3917,12 @@ function DayDetail({
       title,
       description: eventDescription.trim(),
       importance: 1,
-      scope: "minor"
+      scope: "minor",
+      categoryId: normalizeBookmarkCategoryId(eventCategoryId, eventCategories)
     });
     setEventTitle("");
     setEventDescription("");
+    setEventCategoryId(DEFAULT_BOOKMARK_CATEGORY_ID);
     setIsEventFormOpen(false);
   }
 
@@ -3539,6 +3980,13 @@ function DayDetail({
                 onChange={(inputEvent) => setEventDescription(inputEvent.target.value)}
                 placeholder="짧은 메모"
               />
+              <select value={eventCategoryId} onChange={(inputEvent) => setEventCategoryId(inputEvent.target.value)}>
+                {eventCategories.map((category) => (
+                  <option value={category.id} key={category.id}>
+                    {category.name}
+                  </option>
+                ))}
+              </select>
               <button type="submit">추가</button>
             </form>
           ) : null}
@@ -3547,6 +3995,8 @@ function DayDetail({
               {events.map((event) => (
                 <LifeEventListItem
                   event={event}
+                  category={getBookmarkCategory(event, eventCategories)}
+                  categories={eventCategories}
                   key={event.id}
                   onUpdate={onUpdateEvent}
                   onRemove={onRemoveEvent}
@@ -3719,25 +4169,31 @@ function DayDetail({
 
 function LifeEventListItem({
   event,
+  category,
+  categories,
   onUpdate,
   onRemove
 }: {
   event: LifeEvent;
-  onUpdate: (id: string, updates: Pick<LifeEvent, "title" | "description">) => void;
+  category: BookmarkCategory;
+  categories: BookmarkCategory[];
+  onUpdate: (id: string, updates: Pick<LifeEvent, "title" | "description"> & { categoryId?: string }) => void;
   onRemove: (id: string) => void;
 }) {
   const [isEditing, setIsEditing] = useState(false);
   const [title, setTitle] = useState(event.title);
   const [description, setDescription] = useState(event.description);
+  const [categoryId, setCategoryId] = useState(event.categoryId ?? DEFAULT_BOOKMARK_CATEGORY_ID);
 
   useEffect(() => {
     setTitle(event.title);
     setDescription(event.description);
-  }, [event.title, event.description]);
+    setCategoryId(event.categoryId ?? DEFAULT_BOOKMARK_CATEGORY_ID);
+  }, [event.categoryId, event.title, event.description]);
 
   function submitEdit(formEvent: FormEvent<HTMLFormElement>) {
     formEvent.preventDefault();
-    onUpdate(event.id, { title, description });
+    onUpdate(event.id, { title, description, categoryId });
     setIsEditing(false);
   }
 
@@ -3746,6 +4202,13 @@ function LifeEventListItem({
       <form className="life-event-edit-form" onSubmit={submitEdit}>
         <input value={title} onChange={(inputEvent) => setTitle(inputEvent.target.value)} placeholder="중요한 날 이름" />
         <input value={description} onChange={(inputEvent) => setDescription(inputEvent.target.value)} placeholder="메모" />
+        <select value={categoryId} onChange={(inputEvent) => setCategoryId(inputEvent.target.value)}>
+          {categories.map((candidate) => (
+            <option value={candidate.id} key={candidate.id}>
+              {candidate.name}
+            </option>
+          ))}
+        </select>
         <button type="submit">저장</button>
         <button type="button" onClick={() => setIsEditing(false)}>
           취소
@@ -3755,8 +4218,10 @@ function LifeEventListItem({
   }
 
   return (
-    <span>
+    <span style={{ "--category-color": category.color } as CSSProperties}>
+      <i className="event-category-dot" aria-hidden="true" />
       <b>{event.title}</b>
+      <em>{category.name}</em>
       {event.description ? <small>{event.description}</small> : null}
       <button type="button" onClick={() => setIsEditing(true)}>
         수정
@@ -4907,6 +5372,155 @@ function summarizeTodayMemoryItems(items: ArchiveItem[]) {
   return extraCount > 0 ? `${parts.join(", ")} 외 ${extraCount}종` : parts.join(", ");
 }
 
+function buildLifeStats(items: ArchiveItem[], events: LifeEvent[], profile: LifeProfile | null): LifeStatsCard[] {
+  const datedItems = items.filter((item) => isFullDate(item.date));
+  const cards: LifeStatsCard[] = [];
+
+  pushDateStat(cards, "brightest-day", "가장 밝게 빛난 날", datedItems, null, "기록", "gold");
+  pushDateStat(cards, "photo-day", "사진이 가장 많이 남은 날", datedItems, "photo", "사진", "green");
+  pushDateStat(cards, "video-day", "영상이 가장 많이 남은 날", datedItems, "video", "영상", "blue");
+  pushDateStat(cards, "chat-day", "대화가 가장 오래 머문 날", datedItems, "chat", "채팅", "pink");
+  pushDateStat(cards, "location-day", "이동 흔적이 가장 많았던 날", datedItems, "location", "위치", "blue");
+  pushDateStat(cards, "calendar-day", "일정이 가장 많이 겹친 날", datedItems, "calendar", "일정", "muted");
+  pushDateStat(cards, "music-day", "음악 기록이 가장 많았던 날", datedItems, "music", "음악", "pink");
+  pushYearStat(cards, "brightest-year", "가장 기록이 많았던 해", datedItems, null, "기록", "gold");
+  pushMonthStat(cards, "photo-month", "사진이 가장 많이 남은 달", datedItems, "photo", "사진", "green");
+
+  const quietYear = getQuietestYear(datedItems, profile);
+  if (quietYear) {
+    cards.push({
+      id: "quiet-year",
+      title: "가장 조용했던 해",
+      value: `${quietYear.year}년`,
+      note:
+        quietYear.count === 0
+          ? "남겨진 기록은 없지만, 시간은 분명 지나왔습니다."
+          : `남겨진 기록 ${quietYear.count.toLocaleString()}개`,
+      target: { type: "year", value: quietYear.year },
+      tone: "muted"
+    });
+  }
+
+  const eventYear = getTopEventYear(events);
+  if (eventYear) {
+    cards.push({
+      id: "event-year",
+      title: "중요한 일이 많이 표시된 해",
+      value: `${eventYear.key}년`,
+      note: `중요한 날 ${eventYear.count.toLocaleString()}개`,
+      target: { type: "year", value: eventYear.key },
+      tone: "blue"
+    });
+  }
+
+  return cards;
+}
+
+function pushDateStat(
+  cards: LifeStatsCard[],
+  id: string,
+  title: string,
+  items: ArchiveItem[],
+  kind: ArchiveKind | null,
+  unit: string,
+  tone: LifeStatsCard["tone"]
+) {
+  const targetItems = kind ? items.filter((item) => item.kind === kind) : items;
+  const top = getTopCountGroup(targetItems, (item) => item.date);
+  if (!top) return;
+
+  cards.push({
+    id,
+    title,
+    value: formatKoreanDate(top.key),
+    note: `${unit} ${top.count.toLocaleString()}개가 이 날에 머물렀습니다.`,
+    target: { type: "date", value: top.key },
+    tone
+  });
+}
+
+function pushYearStat(
+  cards: LifeStatsCard[],
+  id: string,
+  title: string,
+  items: ArchiveItem[],
+  kind: ArchiveKind | null,
+  unit: string,
+  tone: LifeStatsCard["tone"]
+) {
+  const targetItems = kind ? items.filter((item) => item.kind === kind) : items;
+  const top = getTopCountGroup(targetItems, (item) => item.date.slice(0, 4));
+  if (!top) return;
+
+  cards.push({
+    id,
+    title,
+    value: `${top.key}년`,
+    note: `${unit} ${top.count.toLocaleString()}개가 가장 밝게 모였습니다.`,
+    target: { type: "year", value: top.key },
+    tone
+  });
+}
+
+function pushMonthStat(
+  cards: LifeStatsCard[],
+  id: string,
+  title: string,
+  items: ArchiveItem[],
+  kind: ArchiveKind | null,
+  unit: string,
+  tone: LifeStatsCard["tone"]
+) {
+  const targetItems = kind ? items.filter((item) => item.kind === kind) : items;
+  const top = getTopCountGroup(targetItems, (item) => item.date.slice(0, 7));
+  if (!top) return;
+
+  cards.push({
+    id,
+    title,
+    value: `${top.key.slice(0, 4)}년 ${Number(top.key.slice(5, 7))}월`,
+    note: `${unit} ${top.count.toLocaleString()}개가 이 달에 남았습니다.`,
+    target: { type: "month", value: top.key },
+    tone
+  });
+}
+
+function getTopCountGroup<T>(items: T[], getKey: (item: T) => string) {
+  const groups = new Map<string, number>();
+  items.forEach((item) => {
+    const key = getKey(item);
+    groups.set(key, (groups.get(key) ?? 0) + 1);
+  });
+
+  return [...groups.entries()]
+    .map(([key, count]) => ({ key, count }))
+    .sort((left, right) => right.count - left.count || left.key.localeCompare(right.key))[0] ?? null;
+}
+
+function getQuietestYear(items: ArchiveItem[], profile: LifeProfile | null) {
+  const currentYear = new Date().getFullYear();
+  const birthYear = profile?.birthDate ? Number(profile.birthDate.slice(0, 4)) : currentYear;
+  if (!Number.isFinite(birthYear) || birthYear > currentYear) return null;
+
+  const counts = new Map<string, number>();
+  items.forEach((item) => {
+    const year = item.date.slice(0, 4);
+    counts.set(year, (counts.get(year) ?? 0) + 1);
+  });
+
+  return Array.from({ length: currentYear - birthYear + 1 }, (_, index) => {
+    const year = String(birthYear + index);
+    return { year, count: counts.get(year) ?? 0 };
+  }).sort((left, right) => left.count - right.count || left.year.localeCompare(right.year))[0] ?? null;
+}
+
+function getTopEventYear(events: LifeEvent[]) {
+  return getTopCountGroup(
+    events.filter((event) => isFullDate(event.date)),
+    (event) => event.date.slice(0, 4)
+  );
+}
+
 function getYearsAgo(date: string) {
   const year = Number(date.slice(0, 4));
   const diff = new Date().getFullYear() - year;
@@ -5075,7 +5689,14 @@ function loadLifeEvents(): LifeEvent[] {
     return Array.isArray(parsed)
       ? parsed
           .filter((event) => event.id && isFullDate(event.date) && event.title)
-          .map((event) => ({ ...event, scope: event.scope ?? "major" }))
+          .map((event) => ({
+            ...event,
+            scope: event.scope ?? "major",
+            categoryId:
+              typeof event.categoryId === "string" && event.categoryId.trim()
+                ? event.categoryId.trim()
+                : DEFAULT_BOOKMARK_CATEGORY_ID
+          }))
       : [];
   } catch {
     return [];
@@ -5084,6 +5705,65 @@ function loadLifeEvents(): LifeEvent[] {
 
 function saveLifeEvents(events: LifeEvent[]) {
   window.localStorage.setItem(LIFE_EVENTS_STORAGE_KEY, JSON.stringify(events));
+}
+
+function loadBookmarkCategories(): BookmarkCategory[] {
+  return normalizeBookmarkCategories(loadJsonArray<BookmarkCategory>(LIFE_EVENT_CATEGORIES_STORAGE_KEY));
+}
+
+function saveBookmarkCategories(categories: BookmarkCategory[]) {
+  window.localStorage.setItem(LIFE_EVENT_CATEGORIES_STORAGE_KEY, JSON.stringify(normalizeBookmarkCategories(categories)));
+}
+
+function normalizeLifeEvents(events: LifeEvent[], categories: BookmarkCategory[]) {
+  return events
+    .filter((event) => event.id && isFullDate(event.date) && event.title)
+    .map((event) => ({
+      ...event,
+      scope: event.scope ?? "major",
+      categoryId: normalizeBookmarkCategoryId(event.categoryId, categories)
+    }));
+}
+
+function normalizeBookmarkCategories(categories?: BookmarkCategory[]) {
+  const now = new Date().toISOString();
+  const merged = new Map<string, BookmarkCategory>();
+
+  DEFAULT_BOOKMARK_CATEGORIES.forEach((category) => {
+    merged.set(category.id, category);
+  });
+
+  (categories ?? []).forEach((category) => {
+    const id = typeof category.id === "string" && category.id.trim() ? category.id.trim() : "";
+    const name = typeof category.name === "string" && category.name.trim() ? category.name.trim() : "";
+    if (!id || !name) return;
+    const defaultCategory = DEFAULT_BOOKMARK_CATEGORIES.find((candidate) => candidate.id === id);
+
+    merged.set(id, {
+      id,
+      name,
+      color: normalizeEventColor(category.color),
+      isDefault: Boolean(defaultCategory),
+      createdAt: category.createdAt || now,
+      updatedAt: category.updatedAt || now
+    });
+  });
+
+  return [...merged.values()];
+}
+
+function normalizeBookmarkCategoryId(categoryId: string | undefined, categories: BookmarkCategory[]) {
+  return categories.some((category) => category.id === categoryId) ? categoryId : DEFAULT_BOOKMARK_CATEGORY_ID;
+}
+
+function getBookmarkCategory(event: LifeEvent, categories: BookmarkCategory[]) {
+  return categories.find((category) => category.id === normalizeBookmarkCategoryId(event.categoryId, categories))
+    ?? categories.find((category) => category.id === DEFAULT_BOOKMARK_CATEGORY_ID)
+    ?? DEFAULT_BOOKMARK_CATEGORIES[DEFAULT_BOOKMARK_CATEGORIES.length - 1];
+}
+
+function normalizeEventColor(color?: string) {
+  return /^#[0-9a-f]{6}$/i.test(color ?? "") ? color as string : "#a8a89d";
 }
 
 function loadAppSettings(): AppSettings {
@@ -5393,6 +6073,7 @@ function clearLocalLifeData() {
   [
     LIFE_PROFILE_STORAGE_KEY,
     LIFE_EVENTS_STORAGE_KEY,
+    LIFE_EVENT_CATEGORIES_STORAGE_KEY,
     LIFE_SETTINGS_STORAGE_KEY,
     LIFE_SCAN_LOG_STORAGE_KEY,
     LIFE_RECORD_TAGS_STORAGE_KEY
