@@ -2250,6 +2250,60 @@ h2 {
   text-align: right;
 }
 
+.life-map-controls {
+  display: inline-flex;
+  justify-self: end;
+  align-items: center;
+  gap: 12px;
+}
+
+.life-map-milestone-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid rgba(239, 247, 232, 0.1);
+  border-radius: 999px;
+  padding: 6px 10px;
+  color: rgba(239, 247, 232, 0.48);
+  background: rgba(7, 12, 11, 0.46);
+  font-size: 0.66rem;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  text-transform: none;
+  box-shadow: inset 0 0 16px rgba(239, 247, 232, 0.025);
+  cursor: pointer;
+  transition: border-color 180ms ease, color 180ms ease, background 180ms ease;
+}
+
+.life-map-milestone-toggle:hover {
+  border-color: rgba(214, 222, 218, 0.2);
+  color: rgba(239, 247, 232, 0.72);
+  background: rgba(14, 21, 19, 0.58);
+}
+
+.life-map-milestone-toggle input {
+  width: 28px;
+  height: 15px;
+  margin: 0;
+  appearance: none;
+  border: 1px solid rgba(214, 222, 218, 0.2);
+  border-radius: 999px;
+  background:
+    radial-gradient(circle at 25% 50%, rgba(214, 222, 218, 0.6) 0 4px, transparent 4.8px),
+    rgba(239, 247, 232, 0.06);
+  box-shadow: 0 0 12px rgba(214, 222, 218, 0.08);
+  cursor: pointer;
+  transition: background 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.life-map-milestone-toggle input:checked {
+  border-color: rgba(214, 222, 218, 0.38);
+  background:
+    radial-gradient(circle at 75% 50%, rgba(248, 232, 198, 0.86) 0 4px, transparent 4.8px),
+    rgba(214, 222, 218, 0.14);
+  box-shadow: 0 0 18px rgba(248, 232, 198, 0.12);
+}
+
 .life-map-field {
   position: relative;
   height: clamp(260px, 36vh, 390px);
@@ -2294,6 +2348,129 @@ h2 {
     0 0 22px rgba(228, 179, 99, 0.24),
     0 0 62px rgba(228, 179, 99, 0.08);
   transform: translateY(-50%);
+}
+
+.life-map-milestone-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.life-map-milestone {
+  position: absolute;
+  top: 50%;
+  display: block;
+  width: 92px;
+  height: 132px;
+  border: 0;
+  padding: 0;
+  color: rgba(216, 224, 220, 0.56);
+  background: transparent;
+  text-align: center;
+  transform: translate(-50%, -50%);
+  animation: lifeMilestoneFade 620ms calc(var(--milestone-index, 0) * 38ms) ease both;
+  pointer-events: none;
+}
+
+.life-map-milestone::before {
+  position: absolute;
+  left: 50%;
+  bottom: calc(50% + 6px);
+  width: 1px;
+  height: calc(var(--milestone-lift, 56px) - 12px);
+  background: linear-gradient(180deg, transparent, rgba(216, 224, 220, 0.22), transparent);
+  box-shadow: 0 0 12px rgba(216, 224, 220, 0.08);
+  content: "";
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.life-map-milestone i {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 2;
+  display: block;
+  width: 13px;
+  height: 13px;
+  border: 1px solid rgba(216, 224, 220, 0.32);
+  border-radius: 999px;
+  background: rgba(154, 165, 161, 0.42);
+  box-shadow:
+    0 0 0 5px rgba(216, 224, 220, 0.035),
+    0 0 18px rgba(216, 224, 220, 0.12);
+  cursor: pointer;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  transition: transform 180ms ease, background 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
+}
+
+.life-map-milestone[data-kind="school"] i {
+  background: rgba(157, 179, 176, 0.42);
+  box-shadow:
+    0 0 0 5px rgba(157, 179, 176, 0.035),
+    0 0 18px rgba(157, 179, 176, 0.12);
+}
+
+.life-map-milestone[data-kind="adult"] i {
+  background: rgba(190, 177, 150, 0.5);
+  box-shadow:
+    0 0 0 5px rgba(248, 232, 198, 0.045),
+    0 0 20px rgba(248, 232, 198, 0.16);
+}
+
+.life-map-milestone span,
+.life-map-milestone small {
+  position: absolute;
+  left: 50%;
+  display: block;
+  width: 112px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.life-map-milestone span {
+  bottom: calc(50% + var(--milestone-lift, 56px));
+  color: rgba(226, 232, 229, 0.46);
+  font-size: 0.6rem;
+  font-weight: 900;
+  line-height: 1.25;
+  text-shadow: 0 0 12px rgba(216, 224, 220, 0.1);
+  transition: color 180ms ease, opacity 180ms ease, transform 180ms ease;
+}
+
+.life-map-milestone small {
+  bottom: calc(50% + var(--milestone-lift, 56px) - 17px);
+  color: rgba(226, 232, 229, 0);
+  font-size: 0.55rem;
+  font-weight: 800;
+  line-height: 1.25;
+  opacity: 0;
+  transition: color 180ms ease, opacity 180ms ease, transform 180ms ease;
+}
+
+.life-map-milestone:has(i:hover) i,
+.life-map-milestone[data-active="true"] i {
+  border-color: rgba(239, 247, 232, 0.5);
+  background: rgba(226, 232, 229, 0.74);
+  box-shadow:
+    0 0 0 7px rgba(216, 224, 220, 0.06),
+    0 0 28px rgba(216, 224, 220, 0.24);
+  transform: translate(-50%, -50%) scale(1.14);
+}
+
+.life-map-milestone:has(i:hover) span,
+.life-map-milestone[data-active="true"] span {
+  color: rgba(239, 247, 232, 0.78);
+  transform: translateX(-50%) translateY(-2px);
+}
+
+.life-map-milestone:has(i:hover) small,
+.life-map-milestone[data-active="true"] small {
+  color: rgba(226, 232, 229, 0.5);
+  opacity: 1;
+  transform: translateX(-50%) translateY(-1px);
 }
 
 .life-map-end-label {
@@ -4089,6 +4266,20 @@ h2 {
     opacity: 1;
     filter: blur(0);
     transform: translate(-50%, -50%) scaleY(1);
+  }
+}
+
+@keyframes lifeMilestoneFade {
+  0% {
+    opacity: 0;
+    filter: blur(8px);
+    transform: translate(-50%, calc(-50% + 8px)) scale(0.92);
+  }
+
+  100% {
+    opacity: 1;
+    filter: blur(0);
+    transform: translate(-50%, -50%) scale(1);
   }
 }
 
@@ -6484,6 +6675,7 @@ h2 {
 .motion-reduced .life-map-star i,
 .motion-reduced .life-map-star::before,
 .motion-reduced .life-map-event em::after,
+.motion-reduced .life-map-milestone,
 .motion-reduced .event-branch i::after,
 .motion-reduced .life-map-dust,
 .motion-reduced .time-signal[data-heat="high"]:not([data-birth="true"]) .signal-core::before,
@@ -6493,7 +6685,8 @@ h2 {
 
 .motion-reduced .time-signal,
 .motion-reduced .event-branch,
-.motion-reduced .life-map-star {
+.motion-reduced .life-map-star,
+.motion-reduced .life-map-milestone {
   transition-duration: 180ms !important;
 }
 
@@ -6505,6 +6698,7 @@ h2 {
 .motion-off .life-map-star i,
 .motion-off .life-map-star::before,
 .motion-off .life-map-event em::after,
+.motion-off .life-map-milestone,
 .motion-off .event-branch i::after,
 .motion-off .life-map-dust,
 .motion-off .time-signal[data-heat="high"]:not([data-birth="true"]) .signal-core::before,
@@ -6519,7 +6713,8 @@ h2 {
 
 .motion-off .time-signal,
 .motion-off .event-branch,
-.motion-off .life-map-star {
+.motion-off .life-map-star,
+.motion-off .life-map-milestone {
   transition-duration: 80ms !important;
 }
 

@@ -142,6 +142,7 @@ type AppSettings = {
   hoverSoundEnabled: boolean;
   showIntroOnLaunch: boolean;
   motionLevel: MotionLevel;
+  lifeMapMilestonesEnabled: boolean;
   diaryPatterns: string[];
 };
 
@@ -387,6 +388,14 @@ type LifeProfile = {
   birthDate: string;
 };
 
+type LifeMapMilestone = {
+  id: string;
+  date: string;
+  label: string;
+  description: string;
+  kind: "age" | "school" | "adult";
+};
+
 type AppIntroState = "setup" | "intro" | "ready";
 type LifeEventScope = "major" | "minor";
 type BackDestination = "home" | "today" | "stats";
@@ -480,6 +489,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   hoverSoundEnabled: true,
   showIntroOnLaunch: true,
   motionLevel: "full",
+  lifeMapMilestonesEnabled: true,
   diaryPatterns: DEFAULT_DIARY_PATTERNS
 };
 
@@ -2597,8 +2607,13 @@ function App() {
                 points={points}
                 events={lifeEvents}
                 categories={eventCategories}
+                birthDate={profile?.birthDate ?? null}
+                showMilestones={settings.lifeMapMilestonesEnabled}
                 onSelect={selectPoint}
                 onOpenDate={openEventDate}
+                onToggleMilestones={(enabled) =>
+                  setSettings((currentSettings) => ({ ...currentSettings, lifeMapMilestonesEnabled: enabled }))
+                }
               />
             ) : (
               <div
@@ -2947,15 +2962,23 @@ function LifeMapView({
   points,
   events,
   categories,
+  birthDate,
+  showMilestones,
   onSelect,
-  onOpenDate
+  onOpenDate,
+  onToggleMilestones
 }: {
   points: TimelinePoint[];
   events: LifeEvent[];
   categories: BookmarkCategory[];
+  birthDate: string | null;
+  showMilestones: boolean;
   onSelect: (point: TimelinePoint) => void;
   onOpenDate: (event: LifeEvent) => void;
+  onToggleMilestones: (enabled: boolean) => void;
 }) {
+  const [activeMilestoneId, setActiveMilestoneId] = useState<string | null>(null);
+  const milestones = useMemo(() => buildLifeMapMilestones(birthDate), [birthDate]);
   const importantEvents = events
     .filter((event) => isFullDate(event.date) && event.scope !== "minor")
     .sort((left, right) => left.date.localeCompare(right.date));
@@ -2965,17 +2988,65 @@ function LifeMapView({
     return groups;
   }, new Map());
 
+  function focusMilestone(milestoneId: string) {
+    setActiveMilestoneId(milestoneId);
+    window.setTimeout(() => {
+      setActiveMilestoneId((currentId) => (currentId === milestoneId ? null : currentId));
+    }, 1400);
+  }
+
   return (
     <section className="life-map-view" aria-label="생애 지도">
       <div className="life-map-header">
         <span>Birth</span>
         <strong>생애 지도</strong>
-        <span>Now</span>
+        <div className="life-map-controls">
+          <label className="life-map-milestone-toggle">
+            <input
+              type="checkbox"
+              checked={showMilestones}
+              onChange={(event) => onToggleMilestones(event.target.checked)}
+            />
+            <span>생애 이정표</span>
+          </label>
+          <span>Now</span>
+        </div>
       </div>
       <div className="life-map-field">
         <span className="life-map-end-label life-map-end-label-birth">BIRTH</span>
         <span className="life-map-end-label life-map-end-label-now">NOW</span>
         <span className="life-map-thread" />
+        {showMilestones && milestones.length > 0 ? (
+          <span className="life-map-milestone-layer" aria-label="생애 이정표">
+            {milestones.map((milestone, index) => {
+              const position = getLifeMapEventPosition(points, milestone.date);
+              if (position === null) return null;
+
+              return (
+                <button
+                  type="button"
+                  className="life-map-milestone"
+                  data-kind={milestone.kind}
+                  data-active={activeMilestoneId === milestone.id ? "true" : "false"}
+                  key={milestone.id}
+                  onClick={() => focusMilestone(milestone.id)}
+                  style={
+                    {
+                      left: `${position}%`,
+                      "--milestone-index": index,
+                      "--milestone-lift": `${getLifeMapMilestoneLift(index)}px`
+                    } as CSSProperties
+                  }
+                  aria-label={`${milestone.date} ${milestone.description}`}
+                >
+                  <i aria-hidden="true" />
+                  <span>{milestone.label}</span>
+                  <small>{milestone.description}</small>
+                </button>
+              );
+            })}
+          </span>
+        ) : null}
         {points.map((point, index) => {
           const yearEvents = eventsByYear.get(point.id) ?? [];
           const shouldShowLabel =
@@ -6674,6 +6745,7 @@ function normalizeAppSettings(settings?: Partial<AppSettings>): AppSettings {
     hoverSoundEnabled: Boolean(mergedSettings.hoverSoundEnabled),
     showIntroOnLaunch: Boolean(mergedSettings.showIntroOnLaunch),
     motionLevel,
+    lifeMapMilestonesEnabled: Boolean(mergedSettings.lifeMapMilestonesEnabled),
     diaryPatterns: Array.isArray(diaryPatterns) && diaryPatterns.length > 0
       ? diaryPatterns
       : DEFAULT_DIARY_PATTERNS
@@ -7731,6 +7803,77 @@ function getTimelineTravelEventPosition(event: LifeEvent, fallbackPosition: numb
       : (yearProgress - 0.5) * 2 * rightRoom;
 
   return Math.min(TIMELINE_TRAVEL_SAFE_END, Math.max(TIMELINE_TRAVEL_SAFE_START, basePosition + offset));
+}
+
+function buildLifeMapMilestones(birthDate?: string | null): LifeMapMilestone[] {
+  if (!birthDate || !isFullDate(birthDate)) return [];
+
+  const birth = parseLocalDate(birthDate);
+  if (!birth) return [];
+
+  const today = new Date();
+  const milestones: LifeMapMilestone[] = [];
+  const birthYear = birth.getFullYear();
+  const birthMonth = birth.getMonth();
+  const birthDay = birth.getDate();
+
+  [10, 20, 30, 40, 50, 60].forEach((age) => {
+    const date = new Date(birthYear + age, birthMonth, birthDay);
+    if (date <= today) {
+      milestones.push({
+        id: `age-${age}`,
+        date: toDateInputValue(date),
+        label: `${age}살`,
+        description: `${age}살이 된 무렵`,
+        kind: "age"
+      });
+    }
+  });
+
+  const schoolMilestones = [
+    { id: "kindergarten", offset: 4, label: "유치원 입학 무렵", description: "유치원을 시작했을 무렵" },
+    { id: "elementary", offset: 7, label: "초등 입학 무렵", description: "초등학교를 시작했을 무렵" },
+    { id: "middle", offset: 13, label: "중학교 입학 무렵", description: "중학교를 시작했을 무렵" },
+    { id: "high", offset: 16, label: "고등학교 입학 무렵", description: "고등학교를 시작했을 무렵" }
+  ];
+
+  schoolMilestones.forEach((milestone) => {
+    const date = new Date(birthYear + milestone.offset, 2, 1);
+    if (date <= today) {
+      milestones.push({
+        id: `school-${milestone.id}`,
+        date: toDateInputValue(date),
+        label: milestone.label,
+        description: milestone.description,
+        kind: "school"
+      });
+    }
+  });
+
+  const adultDate = new Date(birthYear + 19, birthMonth, birthDay);
+  if (adultDate <= today) {
+    milestones.push({
+      id: "adult",
+      date: toDateInputValue(adultDate),
+      label: "성인",
+      description: "성인이 된 무렵",
+      kind: "adult"
+    });
+  }
+
+  return milestones.sort((left, right) => left.date.localeCompare(right.date));
+}
+
+function parseLocalDate(value: string) {
+  if (!isFullDate(value)) return null;
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(year, month - 1, day);
+  return Number.isFinite(date.getTime()) ? date : null;
+}
+
+function getLifeMapMilestoneLift(index: number) {
+  const lifts = [52, 68, 44, 82, 58, 74];
+  return lifts[index % lifts.length];
 }
 
 function getLifeMapStarTop(index: number, point: TimelinePoint) {
