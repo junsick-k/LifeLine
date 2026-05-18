@@ -417,8 +417,8 @@ const INTRO_DURATION_MS = 11200;
 const DEFAULT_DIARY_PATTERNS = ["diary", "journal", "haema", "일기", "yyyy-mm", "yyyymm", "yy-mm-dd"];
 const DEFAULT_BOOKMARK_CATEGORY_ID = "other";
 const TIMELINE_TRAVEL_POINTS_PER_PAGE = 10;
-const TIMELINE_TRAVEL_SAFE_START = 12;
-const TIMELINE_TRAVEL_SAFE_END = 88;
+const TIMELINE_TRAVEL_SAFE_START = 20;
+const TIMELINE_TRAVEL_SAFE_END = 80;
 const DEFAULT_BOOKMARK_CATEGORIES: BookmarkCategory[] = [
   {
     id: "meeting",
