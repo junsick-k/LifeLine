@@ -363,6 +363,11 @@ button {
   grid-template-columns: minmax(250px, 1fr) minmax(240px, 340px) auto auto;
   align-items: start;
   gap: 14px;
+  pointer-events: none;
+}
+
+.topbar > * {
+  pointer-events: auto;
 }
 
 .topbar-brand {
