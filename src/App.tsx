@@ -7694,7 +7694,7 @@ function getRecordTitle(item: ArchiveItem) {
     const discordTitle = extractDiscordChatName(item);
     if (!discordTitle) return "Discord 대화";
 
-    return looksLikeDiscordRoomName(discordTitle) ? `${discordTitle} 채팅방` : `${discordTitle}님과의 대화`;
+    return looksLikeDiscordRoomName(discordTitle) ? `${discordTitle} 대화` : `${discordTitle}님과의 대화`;
   }
 
   if (item.kind === "diary") return item.page ? `${item.date} 일기` : "일기 기록";
@@ -7820,13 +7820,24 @@ function extractDiscordTargetName(value: string) {
   if (directMessage) return directMessage;
 
   const discordTitle = cleaned.match(/Discord\s*-\s*(.+)$/i)?.[1]?.trim();
-  if (discordTitle && !/^대화$/i.test(discordTitle)) return discordTitle.replace(/\s*\[[^\]]+\]$/, "").trim();
+  if (discordTitle && !/^대화$/i.test(discordTitle)) return normalizeDiscordChannelTitle(discordTitle);
 
   return null;
 }
 
 function looksLikeDiscordRoomName(value: string) {
   return value.includes("/") || value.includes("#") || value.includes(" / ");
+}
+
+function normalizeDiscordChannelTitle(value: string) {
+  const cleaned = value.replace(/\s*\[[^\]]+\]$/, "").replace(/\s*\/\s*/g, " #").trim();
+  const parts = cleaned.split(/\s+-\s+/).filter(Boolean);
+
+  if (parts.length >= 2) {
+    return `${parts[0]} #${parts.slice(1).join(" ")}`;
+  }
+
+  return cleaned;
 }
 
 function cleanSourceName(name: string) {

@@ -1818,6 +1818,8 @@ fn clean_discord_chat_title(value: &str) -> Option<String> {
         .trim()
         .trim_end_matches(".html")
         .trim_end_matches(".htm")
+        .trim_end_matches(".txt")
+        .trim_end_matches(".csv")
         .trim();
 
     if let Some(index) = title.find("Direct Messages - ") {
@@ -1829,7 +1831,7 @@ fn clean_discord_chat_title(value: &str) -> Option<String> {
     if let Some(index) = title.find("Discord - ") {
         title = &title[index + "Discord - ".len()..];
         title = title.split(" [").next().unwrap_or(title).trim();
-        return non_empty_title(title);
+        return clean_discord_server_channel_title(title);
     }
 
     None
@@ -1848,13 +1850,113 @@ fn extract_discord_title_from_text(text: &str) -> Option<String> {
         }
     }
 
-    match (guild.as_deref(), channel.as_deref()) {
-        (Some("Direct Messages"), Some(channel)) => Some(channel.to_string()),
-        (Some(guild), Some(channel)) => Some(format!("{guild} / {channel}")),
-        (_, Some(channel)) => Some(channel.to_string()),
-        (Some(guild), _) => Some(guild.to_string()),
-        _ => extract_html_title(text).and_then(|title| clean_discord_chat_title(&title)),
+    format_discord_chat_title(guild.as_deref(), channel.as_deref())
+        .or_else(|| extract_discord_preamble_title(text))
+        .or_else(|| extract_html_title(text).and_then(|title| clean_discord_chat_title(&title)))
+}
+
+fn extract_discord_preamble_title(text: &str) -> Option<String> {
+    let entries = extract_html_class_text_entries(text, "preamble__entry");
+    let guild = entries.first().map(String::as_str);
+    let channel = entries.get(1).map(String::as_str);
+
+    format_discord_chat_title(guild, channel)
+}
+
+fn extract_html_class_text_entries(text: &str, class_name: &str) -> Vec<String> {
+    let lower_text = text.to_lowercase();
+    let class_name = class_name.to_lowercase();
+    let mut entries = Vec::new();
+    let mut cursor = 0usize;
+
+    while let Some(relative_marker) = lower_text[cursor..].find(&class_name) {
+        let marker_index = cursor + relative_marker;
+        let Some(relative_content_start) = lower_text[marker_index..].find('>') else {
+            break;
+        };
+        let content_start = marker_index + relative_content_start + 1;
+        let Some(relative_content_end) = lower_text[content_start..].find("</") else {
+            break;
+        };
+        let content_end = content_start + relative_content_end;
+
+        if let Some(value) = clean_html_text_fragment(&text[content_start..content_end]) {
+            entries.push(value);
+        }
+
+        cursor = content_end + 2;
+        if entries.len() >= 4 {
+            break;
+        }
     }
+
+    entries
+}
+
+fn clean_html_text_fragment(value: &str) -> Option<String> {
+    let mut output = String::new();
+    let mut in_tag = false;
+
+    for character in value.chars() {
+        match character {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => output.push(character),
+            _ => {}
+        }
+    }
+
+    let decoded = decode_basic_html_entities(&output);
+    let normalized = decoded.split_whitespace().collect::<Vec<_>>().join(" ");
+    non_empty_title(&normalized)
+}
+
+fn format_discord_chat_title(guild: Option<&str>, channel: Option<&str>) -> Option<String> {
+    let guild = guild.and_then(clean_discord_title_part);
+    let channel = channel.and_then(clean_discord_title_part);
+
+    match (guild.as_deref(), channel.as_deref()) {
+        (Some("Direct Messages"), Some(channel)) => non_empty_title(channel),
+        (Some(guild), Some(channel)) if guild.eq_ignore_ascii_case(channel) => {
+            non_empty_title(guild)
+        }
+        (Some(guild), Some(channel)) => {
+            non_empty_title(&format!("{guild} #{}", channel.trim_start_matches('#')))
+        }
+        (_, Some(channel)) => non_empty_title(channel),
+        (Some(guild), _) => non_empty_title(guild),
+        _ => None,
+    }
+}
+
+fn clean_discord_server_channel_title(value: &str) -> Option<String> {
+    let cleaned = value
+        .replace(" / ", " #")
+        .replace(" - #", " #")
+        .trim()
+        .to_string();
+    let parts: Vec<String> = cleaned
+        .split(" - ")
+        .filter_map(clean_discord_title_part)
+        .collect();
+
+    if parts.len() >= 2 {
+        return non_empty_title(&format!("{} #{}", parts[0], parts[1..].join(" ")));
+    }
+
+    clean_discord_title_part(&cleaned)
+}
+
+fn clean_discord_title_part(value: &str) -> Option<String> {
+    let cleaned = value
+        .trim()
+        .trim_start_matches('#')
+        .split(" [")
+        .next()
+        .unwrap_or(value)
+        .trim();
+
+    non_empty_title(cleaned)
 }
 
 fn extract_html_title(text: &str) -> Option<String> {
@@ -5363,6 +5465,59 @@ other day
 
         assert_eq!(items.len(), 1);
         assert!(items[0].name.contains("Discord - 김밍"));
+    }
+
+    #[test]
+    fn names_discord_server_channel_chat_records_from_metadata() {
+        let temp_dir = std::env::temp_dir();
+        let path = temp_dir.join("lifeline-discord-server-channel.txt");
+        std::fs::write(
+            &path,
+            r#"
+==============================================================
+Guild: LifeLine Server
+Channel: general
+==============================================================
+
+[2024-05-17 AM 12:14] jun
+hello
+            "#,
+        )
+        .unwrap();
+
+        let items = build_chat_items(&path, "lifeline-discord-server-channel.txt", 100, 0);
+        let _ = std::fs::remove_file(path);
+
+        assert_eq!(items.len(), 1);
+        assert!(items[0].name.contains("Discord - LifeLine Server #general"));
+    }
+
+    #[test]
+    fn names_discord_server_channel_chat_records_from_html_preamble() {
+        let temp_dir = std::env::temp_dir();
+        let path = temp_dir.join("messages.html");
+        std::fs::write(
+            &path,
+            r#"
+<html>
+  <body>
+    <div class="preamble__entry">Work Room</div>
+    <div class="preamble__entry">자료공유</div>
+    <div id=chatlog__message-container-1 class=chatlog__message-container>
+      <span class=chatlog__timestamp title="2024년 5월 17일 금요일 오전 12:14"></span>
+      <span class=chatlog__markdown-preserve>hello</span>
+    </div>
+  </body>
+</html>
+            "#,
+        )
+        .unwrap();
+
+        let items = build_chat_items(&path, "messages.html", 100, 0);
+        let _ = std::fs::remove_file(path);
+
+        assert_eq!(items.len(), 1);
+        assert!(items[0].name.contains("Discord - Work Room #자료공유"));
     }
 
     #[test]
