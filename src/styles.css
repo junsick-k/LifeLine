@@ -2071,10 +2071,10 @@ h2 {
   position: absolute;
   z-index: 22;
   left: 50%;
-  top: calc(50% - 72px);
+  top: 50%;
   width: calc(100vw - clamp(32px, 7vw, 120px));
   max-width: 1840px;
-  height: clamp(118px, 20vh, 210px);
+  height: clamp(132px, 24vh, 210px);
   pointer-events: none;
   transform: translate(-50%, -50%);
 }
@@ -2083,8 +2083,8 @@ h2 {
   position: absolute;
   top: 50%;
   display: grid;
-  width: clamp(42px, 4.8vw, 64px);
-  height: clamp(76px, 15vh, 132px);
+  width: clamp(58px, 5.8vw, 78px);
+  height: clamp(108px, 19vh, 156px);
   place-items: center;
   border: 0;
   border-radius: 999px;
@@ -2107,16 +2107,16 @@ h2 {
 }
 
 .timeline-travel-controls button:first-of-type {
-  left: 0;
-  transform: translate(-28%, -50%);
+  left: clamp(6px, 1.2vw, 22px);
+  transform: translateY(-50%);
 }
 
 .timeline-travel-controls button:last-of-type {
-  right: 0;
+  right: clamp(6px, 1.2vw, 22px);
   background:
     radial-gradient(ellipse at center, rgba(228, 179, 99, 0.13), transparent 62%),
     linear-gradient(270deg, rgba(228, 179, 99, 0.05), transparent);
-  transform: translate(28%, -50%);
+  transform: translateY(-50%);
 }
 
 .timeline-travel-controls button::before {
@@ -2162,14 +2162,6 @@ h2 {
   box-shadow:
     0 0 58px rgba(228, 179, 99, 0.22),
     inset 0 0 48px rgba(228, 179, 99, 0.08);
-}
-
-.timeline-travel-controls button:first-of-type:not(:disabled):hover {
-  transform: translate(-18%, -50%);
-}
-
-.timeline-travel-controls button:last-of-type:not(:disabled):hover {
-  transform: translate(18%, -50%);
 }
 
 .timeline-travel-controls button:not(:disabled):hover::before {
@@ -3095,11 +3087,12 @@ h2 {
   top: 50%;
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 100%;
+  width: 36px;
+  height: 36px;
   border: 0;
   color: #ecffe5;
   background: transparent;
+  overflow: visible;
   transform: translate(-50%, -50%);
   animation: signalArrive 520ms cubic-bezier(0.16, 1, 0.3, 1) both;
   animation-delay: calc(var(--signal-index, 0) * 22ms);
@@ -3176,6 +3169,7 @@ h2 {
 .signal-stem {
   position: absolute;
   left: 50%;
+  pointer-events: none;
   width: 2px;
   height: var(--stem-height, 42px);
   border-radius: 999px;
@@ -3201,6 +3195,7 @@ h2 {
 
 .signal-core {
   position: relative;
+  z-index: 2;
   width: 15px;
   height: 15px;
   border-radius: 999px;
@@ -3734,6 +3729,7 @@ h2 {
 }
 
 .time-signal:hover .signal-core {
+  animation: none !important;
   transform: scale(1.38);
   box-shadow:
     0 0 0 16px rgba(228, 179, 99, 0.1),

@@ -7409,12 +7409,12 @@ function getHeatLevel(count: number, maxCount: number): TimelineHeatLevel {
 }
 
 function getPointPosition(index: number, pointCount: number, mode: TimelineMode, isBirth: boolean) {
-  if (pointCount === 1) return isBirth ? 10 : 50;
+  if (pointCount === 1) return isBirth ? 12 : 50;
 
   const progress = index / Math.max(pointCount - 1, 1);
-  if (mode === "year") return 10 + progress * 85;
+  if (mode === "year") return 12 + progress * 76;
 
-  return 5 + progress * 90;
+  return 10 + progress * 80;
 }
 
 function buildEventMarkers(
@@ -7490,11 +7490,13 @@ function getYearProgress(year: number, month: number, day: number) {
 
 function getTimelineDisplayPosition(position: number, page: number, pageCount: number) {
   if (pageCount <= 1) return position;
-  return (position / 100) * pageCount * 100 - page * 100;
+  const rawPosition = (position / 100) * pageCount * 100 - page * 100;
+  if (rawPosition < 0 || rawPosition > 100) return rawPosition;
+  return 10 + rawPosition * 0.8;
 }
 
 function isTimelineDisplayPositionVisible(position: number) {
-  return position >= -8 && position <= 108;
+  return position >= 0 && position <= 100;
 }
 
 function getLifeMapStarTop(index: number, point: TimelinePoint) {
