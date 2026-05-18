@@ -103,6 +103,15 @@ type DayLocationMapData = {
   warnings: string[];
 };
 
+type DayOverviewSection = "map" | "events" | "diary" | "records" | "media";
+type DayOverviewChip = {
+  id: string;
+  label: string;
+  countLabel: string;
+  section: DayOverviewSection;
+  kind?: ArchiveKind | "all";
+};
+
 type ArchiveSearchDateGroup = {
   date: string;
   hits: ArchiveSearchHit[];
@@ -4206,6 +4215,80 @@ function EventPanel({
   );
 }
 
+function buildDayOverview(displayItems: ArchiveItem[], allDayItems: ArchiveItem[], events: LifeEvent[], hasLocationRecord: boolean) {
+  const photoCount = displayItems.filter((item) => item.kind === "photo").length;
+  const videoCount = displayItems.filter((item) => item.kind === "video").length;
+  const diaryCount = displayItems.filter((item) => item.kind === "diary").length;
+  const calendarCount = displayItems.filter((item) => item.kind === "calendar").length;
+  const textCount = displayItems.filter((item) => item.kind === "text").length;
+  const musicCount = displayItems.filter((item) => item.kind === "music").length;
+  const otherCount = displayItems.filter((item) => item.kind === "other" || item.kind === "unknown").length;
+  const kakaoItems = displayItems.filter((item) => item.kind === "chat" && isKakaoTalkRecord(item));
+  const discordItems = displayItems.filter((item) => item.kind === "chat" && !isKakaoTalkRecord(item));
+  const locationCount = allDayItems.filter((item) => item.kind === "location").length;
+  const chips: DayOverviewChip[] = [];
+
+  if (hasLocationRecord) {
+    chips.push({
+      id: "map",
+      label: "이동 지도",
+      countLabel: locationCount > 0 ? `${locationCount.toLocaleString()}개` : "있음",
+      section: "map"
+    });
+  }
+  if (events.length > 0) chips.push({ id: "events", label: "중요한 순간", countLabel: `${events.length.toLocaleString()}개`, section: "events" });
+  if (diaryCount > 0) chips.push({ id: "diary", label: "일기", countLabel: `${diaryCount.toLocaleString()}개`, section: "diary", kind: "diary" });
+  if (photoCount > 0) chips.push({ id: "photo", label: "사진", countLabel: `${photoCount.toLocaleString()}장`, section: "media", kind: "photo" });
+  if (videoCount > 0) chips.push({ id: "video", label: "영상", countLabel: `${videoCount.toLocaleString()}개`, section: "media", kind: "video" });
+  if (kakaoItems.length > 0) {
+    chips.push({ id: "kakao", label: "카카오톡", countLabel: getChatOverviewCountLabel(kakaoItems), section: "records", kind: "chat" });
+  }
+  if (discordItems.length > 0) {
+    chips.push({ id: "discord", label: "디스코드", countLabel: getChatOverviewCountLabel(discordItems), section: "records", kind: "chat" });
+  }
+  if (calendarCount > 0) chips.push({ id: "calendar", label: "일정", countLabel: `${calendarCount.toLocaleString()}개`, section: "records", kind: "calendar" });
+  if (textCount > 0) chips.push({ id: "text", label: "텍스트", countLabel: `${textCount.toLocaleString()}개`, section: "records", kind: "text" });
+  if (musicCount > 0) chips.push({ id: "music", label: "음악", countLabel: `${musicCount.toLocaleString()}개`, section: "records", kind: "music" });
+  if (otherCount > 0) chips.push({ id: "other", label: "기타", countLabel: `${otherCount.toLocaleString()}개`, section: "records", kind: "all" });
+
+  return {
+    chips,
+    summaryText: chips.length > 0 ? chips.map((chip) => `${chip.label} ${chip.countLabel}`).join(" · ") : "아직 크게 남아 있는 기록은 없습니다.",
+    sentence: buildDayOverviewSentence({ photoCount, videoCount, diaryCount, chatCount: kakaoItems.length + discordItems.length, eventsCount: events.length, hasLocationRecord })
+  };
+}
+
+function getChatOverviewCountLabel(items: ArchiveItem[]) {
+  const messageCount = items.reduce((total, item) => total + Number(extractMessageCount(item.excerpt) ?? 0), 0);
+  if (messageCount > 0) return `메시지 ${messageCount.toLocaleString()}개`;
+  return `${items.length.toLocaleString()}개`;
+}
+
+function buildDayOverviewSentence({
+  photoCount,
+  videoCount,
+  diaryCount,
+  chatCount,
+  eventsCount,
+  hasLocationRecord
+}: {
+  photoCount: number;
+  videoCount: number;
+  diaryCount: number;
+  chatCount: number;
+  eventsCount: number;
+  hasLocationRecord: boolean;
+}) {
+  if (photoCount >= 8) return "사진이 많이 남아 있는 날입니다.";
+  if (hasLocationRecord && (photoCount > 0 || videoCount > 0)) return "이동 흔적과 장면이 함께 남아 있습니다.";
+  if (diaryCount > 0 && chatCount > 0) return "생각과 대화가 함께 남아 있는 날입니다.";
+  if (eventsCount > 0) return "기억해둘 만한 순간이 표시된 날입니다.";
+  if (diaryCount > 0) return "그날의 생각이 글로 남아 있습니다.";
+  if (chatCount > 0) return "대화의 흔적이 남아 있는 날입니다.";
+  if (hasLocationRecord) return "이동 흔적이 조용히 남아 있습니다.";
+  return "조용하지만 몇 개의 기록이 남아 있는 날입니다.";
+}
+
 function DayDetail({
   point,
   allItems,
@@ -4263,6 +4346,12 @@ function DayDetail({
     error: string | null;
   } | null>(null);
   const [inlineDiaryEntries, setInlineDiaryEntries] = useState<InlineDiaryEntry[]>([]);
+  const [highlightedSection, setHighlightedSection] = useState<DayOverviewSection | null>(null);
+  const mapSectionRef = useRef<HTMLDivElement>(null);
+  const eventsSectionRef = useRef<HTMLElement>(null);
+  const diarySectionRef = useRef<HTMLDivElement>(null);
+  const recordsSectionRef = useRef<HTMLDivElement>(null);
+  const mediaSectionRef = useRef<HTMLDivElement>(null);
 
   const filteredItems = useMemo(() => {
     if (activeKind === "all") return displayItems;
@@ -4302,6 +4391,15 @@ function DayDetail({
       (hasLocationRecordForDate || point.items.some((item) => item.kind === "photo")),
     [hasLocationRecordForDate, point.id, point.isUnknown, point.items]
   );
+  const dayOverview = useMemo(
+    () => buildDayOverview(displayItems, point.items, events, hasLocationRecordForDate),
+    [displayItems, events, hasLocationRecordForDate, point.items]
+  );
+  const overviewMediaItems = useMemo(
+    () => displayItems.filter((item) => item.kind === "photo" || item.kind === "video").slice(0, 8),
+    [displayItems]
+  );
+  const shouldShowEmptyList = filteredItems.length === 0 && !(activeKind === "all" && hasLocationRecordForDate);
 
   const tabs = useMemo(() => {
     return [
@@ -4355,6 +4453,25 @@ function DayDetail({
   function clearSelectedItems() {
     setSelectedSourcePaths([]);
     setLastSelectedSourcePath(null);
+  }
+
+  function getDaySectionElement(section: DayOverviewSection) {
+    if (section === "map") return mapSectionRef.current;
+    if (section === "events") return eventsSectionRef.current;
+    if (section === "diary") return diarySectionRef.current;
+    if (section === "media") return mediaSectionRef.current;
+    return recordsSectionRef.current;
+  }
+
+  function scrollToDaySection(chip: DayOverviewChip) {
+    if (chip.kind) setActiveKind(chip.kind);
+
+    window.setTimeout(() => {
+      const target = getDaySectionElement(chip.section);
+      target?.scrollIntoView({ behavior: "smooth", block: "start" });
+      setHighlightedSection(chip.section);
+      window.setTimeout(() => setHighlightedSection(null), 900);
+    }, 40);
   }
 
   function handleItemSelectionGesture(item: ArchiveItem, event: MouseEvent<HTMLElement>) {
@@ -4553,8 +4670,56 @@ function DayDetail({
         </div>
       </div>
 
+      <section className="day-overview-card">
+        <div className="day-overview-copy">
+          <span>남아 있는 기록</span>
+          <strong>{dayOverview.sentence}</strong>
+          <p>{dayOverview.summaryText}</p>
+        </div>
+        {overviewMediaItems.length > 0 ? (
+          <div className="day-media-preview">
+            <div>
+              <span>사진/영상 미리보기</span>
+              {galleryMediaItems.length > overviewMediaItems.length ? (
+                <button type="button" onClick={() => scrollToDaySection({ id: "media-more", label: "사진/영상", countLabel: "", section: "media", kind: "all" })}>
+                  더 보기
+                </button>
+              ) : null}
+            </div>
+            <div className="day-media-preview-strip">
+              {overviewMediaItems.map((item) => (
+                <button type="button" key={`preview-${item.path}`} onClick={() => openOriginal(item)} aria-label={getRecordTitle(item)}>
+                  {item.kind === "photo" ? (
+                    <PhotoDataPreview item={item} className="day-media-preview-thumb" showPlaceholderLabel={false} />
+                  ) : (
+                    <span className="day-video-preview-thumb">
+                      <i>▶</i>
+                      <b>{summarizeMediaName(item.name)}</b>
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+        {dayOverview.chips.length > 0 ? (
+          <div className="day-overview-chips" aria-label="이 날의 기록 바로가기">
+            {dayOverview.chips.map((chip) => (
+              <button type="button" key={chip.id} data-section={chip.section} onClick={() => scrollToDaySection(chip)}>
+                <span>{chip.label}</span>
+                <b>{chip.countLabel}</b>
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </section>
+
       {canOpenLocationMap ? (
-        <div className="location-map-entry">
+        <div
+          className="location-map-entry"
+          ref={mapSectionRef}
+          data-highlighted={highlightedSection === "map" ? "true" : "false"}
+        >
           <div>
             <strong>이 날의 이동 지도</strong>
             <p>Google Timeline 좌표와 사진 GPS가 있으면 같은 지도 위에 겹쳐 보여줍니다.</p>
@@ -4566,7 +4731,11 @@ function DayDetail({
       ) : null}
 
       {!point.isUnknown && isFullDate(point.id) ? (
-        <section className="life-event-panel">
+        <section
+          className="life-event-panel"
+          ref={eventsSectionRef}
+          data-highlighted={highlightedSection === "events" ? "true" : "false"}
+        >
           <div>
             <strong>중요한 순간</strong>
             <p>이 날을 북마크하면 월/일 시간선에 조용한 가지처럼 표시됩니다.</p>
@@ -4608,12 +4777,14 @@ function DayDetail({
       ) : null}
 
       {(activeKind === "all" || activeKind === "diary") && inlineDiaryEntries.length > 0 ? (
-        <DayDiarySection
-          entries={inlineDiaryEntries}
-          selectedSourcePaths={selectedSourcePaths}
-          onToggleSelect={toggleSelectedItem}
-          onRequestDelete={(item) => onRequestDelete([item])}
-        />
+        <div ref={diarySectionRef} data-highlighted={highlightedSection === "diary" ? "true" : "false"}>
+          <DayDiarySection
+            entries={inlineDiaryEntries}
+            selectedSourcePaths={selectedSourcePaths}
+            onToggleSelect={toggleSelectedItem}
+            onRequestDelete={(item) => onRequestDelete([item])}
+          />
+        </div>
       ) : null}
 
       <div className="day-toolbar">
@@ -4672,8 +4843,8 @@ function DayDetail({
         </div>
       ) : null}
 
-      <div className="day-gallery-view">
-        {filteredItems.length === 0 ? (
+      <div className="day-gallery-view" ref={recordsSectionRef} data-highlighted={highlightedSection === "records" ? "true" : "false"}>
+        {shouldShowEmptyList ? (
           <div className="empty-day-note">
             {point.isBirth
               ? "아직 이 날에 연결된 파일은 없지만, LifeLine의 시작점으로 남겨두었습니다."
@@ -4703,7 +4874,7 @@ function DayDetail({
         ) : null}
 
         {galleryMediaItems.length > 0 ? (
-          <div className="gallery-photo-grid">
+          <div className="gallery-photo-grid" ref={mediaSectionRef} data-highlighted={highlightedSection === "media" ? "true" : "false"}>
             {galleryMediaItems.map((item) => (
               <div className={`gallery-photo-tile-wrap ${selectedSourcePaths.includes(item.source_path) ? "selected" : ""}`} key={item.path}>
                 <label className="file-select-check" onClick={(event) => event.stopPropagation()}>

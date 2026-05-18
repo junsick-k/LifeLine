@@ -4841,6 +4841,178 @@ h2 {
   margin: 0;
 }
 
+.day-overview-card {
+  display: grid;
+  gap: 14px;
+  margin-top: 16px;
+  border: 1px solid rgba(228, 179, 99, 0.13);
+  border-radius: 28px;
+  padding: 16px;
+  background:
+    radial-gradient(circle at 12% 0%, rgba(228, 179, 99, 0.13), transparent 18rem),
+    linear-gradient(135deg, rgba(255, 255, 255, 0.052), transparent 58%),
+    rgba(255, 255, 255, 0.034);
+  box-shadow: inset 0 0 54px rgba(228, 179, 99, 0.03);
+}
+
+.day-overview-copy {
+  display: grid;
+  gap: 5px;
+}
+
+.day-overview-copy span,
+.day-media-preview > div:first-child span {
+  color: rgba(228, 179, 99, 0.72);
+  font-size: 0.72rem;
+  font-weight: 950;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.day-overview-copy strong {
+  color: rgba(248, 232, 198, 0.94);
+  font-size: clamp(1.05rem, 2.1vw, 1.55rem);
+  letter-spacing: -0.03em;
+}
+
+.day-overview-copy p {
+  margin: 0;
+  color: rgba(239, 247, 232, 0.56);
+  font-size: 0.9rem;
+  font-weight: 850;
+  line-height: 1.55;
+}
+
+.day-overview-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.day-overview-chips button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid rgba(228, 179, 99, 0.15);
+  border-radius: 999px;
+  padding: 8px 11px;
+  color: rgba(239, 247, 232, 0.72);
+  background:
+    radial-gradient(circle at 12% 50%, rgba(228, 179, 99, 0.12), transparent 6rem),
+    rgba(255, 255, 255, 0.045);
+  font-weight: 900;
+}
+
+.day-overview-chips button:hover {
+  border-color: rgba(228, 179, 99, 0.34);
+  color: #f8e8c6;
+  box-shadow: 0 0 24px rgba(228, 179, 99, 0.09);
+}
+
+.day-overview-chips b {
+  color: #e4b363;
+  font-size: 0.78rem;
+}
+
+.day-media-preview {
+  display: grid;
+  gap: 10px;
+  border: 1px solid rgba(248, 232, 198, 0.08);
+  border-radius: 22px;
+  padding: 12px;
+  background: rgba(3, 7, 6, 0.24);
+}
+
+.day-media-preview > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.day-media-preview > div:first-child button {
+  border: 1px solid rgba(228, 179, 99, 0.16);
+  border-radius: 999px;
+  padding: 6px 9px;
+  color: #f8e8c6;
+  background: rgba(228, 179, 99, 0.08);
+  font-size: 0.74rem;
+  font-weight: 950;
+}
+
+.day-media-preview-strip {
+  display: grid;
+  grid-auto-columns: minmax(74px, 104px);
+  grid-auto-flow: column;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.day-media-preview-strip > button {
+  aspect-ratio: 1;
+  overflow: hidden;
+  border: 1px solid rgba(228, 179, 99, 0.1);
+  border-radius: 16px;
+  padding: 0;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.day-media-preview-thumb {
+  width: 100%;
+  height: 100%;
+}
+
+.day-media-preview-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.day-video-preview-thumb {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  gap: 4px;
+  padding: 10px;
+  background:
+    radial-gradient(circle at 50% 42%, rgba(228, 179, 99, 0.2), transparent 3rem),
+    rgba(5, 9, 7, 0.78);
+}
+
+.day-video-preview-thumb i {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border: 1px solid rgba(248, 232, 198, 0.18);
+  border-radius: 999px;
+  color: #f8e8c6;
+  font-style: normal;
+}
+
+.day-video-preview-thumb b {
+  display: -webkit-box;
+  overflow: hidden;
+  color: rgba(248, 232, 198, 0.68);
+  font-size: 0.65rem;
+  line-height: 1.25;
+  text-align: center;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.location-map-entry[data-highlighted="true"],
+.life-event-panel[data-highlighted="true"],
+.day-gallery-view[data-highlighted="true"],
+.gallery-photo-grid[data-highlighted="true"],
+.day-detail [data-highlighted="true"] .day-diary-section {
+  box-shadow:
+    0 0 0 1px rgba(228, 179, 99, 0.28),
+    0 0 34px rgba(228, 179, 99, 0.12);
+}
+
 .life-event-panel {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
