@@ -2335,6 +2335,7 @@ h2 {
     left 760ms cubic-bezier(0.16, 1, 0.3, 1),
     top 760ms cubic-bezier(0.16, 1, 0.3, 1),
     opacity 360ms ease;
+  pointer-events: none;
 }
 
 .life-map-star::before,
@@ -2379,6 +2380,11 @@ h2 {
     transform 180ms ease,
     box-shadow 180ms ease,
     background 180ms ease;
+}
+
+.life-map-star:not(:disabled) i {
+  cursor: pointer;
+  pointer-events: auto;
 }
 
 .life-map-star::before {
