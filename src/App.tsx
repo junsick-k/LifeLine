@@ -7490,13 +7490,11 @@ function getYearProgress(year: number, month: number, day: number) {
 
 function getTimelineDisplayPosition(position: number, page: number, pageCount: number) {
   if (pageCount <= 1) return position;
-  const rawPosition = (position / 100) * pageCount * 100 - page * 100;
-  if (rawPosition < 0 || rawPosition > 100) return rawPosition;
-  return 10 + rawPosition * 0.8;
+  return (position / 100) * pageCount * 100 - page * 100;
 }
 
 function isTimelineDisplayPositionVisible(position: number) {
-  return position >= 0 && position <= 100;
+  return position >= 8 && position <= 92;
 }
 
 function getLifeMapStarTop(index: number, point: TimelinePoint) {

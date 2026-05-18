@@ -2074,7 +2074,7 @@ h2 {
   top: 50%;
   width: calc(100vw - clamp(32px, 7vw, 120px));
   max-width: 1840px;
-  height: clamp(132px, 24vh, 210px);
+  height: clamp(152px, 27vh, 236px);
   pointer-events: none;
   transform: translate(-50%, -50%);
 }
@@ -2084,7 +2084,7 @@ h2 {
   top: 50%;
   display: grid;
   width: clamp(58px, 5.8vw, 78px);
-  height: clamp(108px, 19vh, 156px);
+  height: clamp(128px, 22vh, 184px);
   place-items: center;
   border: 0;
   border-radius: 999px;
@@ -2107,12 +2107,12 @@ h2 {
 }
 
 .timeline-travel-controls button:first-of-type {
-  left: clamp(6px, 1.2vw, 22px);
+  left: clamp(0px, 0.35vw, 8px);
   transform: translateY(-50%);
 }
 
 .timeline-travel-controls button:last-of-type {
-  right: clamp(6px, 1.2vw, 22px);
+  right: clamp(0px, 0.35vw, 8px);
   background:
     radial-gradient(ellipse at center, rgba(228, 179, 99, 0.13), transparent 62%),
     linear-gradient(270deg, rgba(228, 179, 99, 0.05), transparent);
