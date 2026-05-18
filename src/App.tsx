@@ -2888,12 +2888,28 @@ function TimelineEventMarkers({
   const markers = buildEventMarkers(events, points, mode, selectedYear);
   if (markers.length === 0) return null;
 
+  const visibleMarkers = markers
+    .map(({ event, position, side, tone }, index) => {
+      const displayPosition =
+        travelPageCount > 1 ? getTimelineTravelEventPosition(event, position, points, travelPage) : position;
+      if (!isTimelineDisplayPositionVisible(displayPosition)) return null;
+
+      return { event, position: displayPosition, side, tone, index };
+    })
+    .filter(
+      (marker): marker is {
+        event: LifeEvent;
+        position: number;
+        side: "up" | "down";
+        tone: "blue" | "green";
+        index: number;
+      } => Boolean(marker)
+    )
+    .slice(0, 8);
+
   return (
     <span className="event-marker-layer" aria-label="중요한 순간">
-      {markers.slice(0, 8).map(({ event, position, side, tone }, index) => {
-        const displayPosition =
-          travelPageCount > 1 ? getTimelineTravelMarkerPosition(position, points, travelPage) : position;
-        if (!isTimelineDisplayPositionVisible(displayPosition)) return null;
+      {visibleMarkers.map(({ event, position, side, tone, index }) => {
         const category = getBookmarkCategory(event, categories);
 
         return (
@@ -2904,7 +2920,7 @@ function TimelineEventMarkers({
             data-side={side}
             data-tone={tone}
             key={event.id}
-            style={{ left: `${displayPosition}%`, "--event-index": index, "--event-color": category.color } as CSSProperties}
+            style={{ left: `${position}%`, "--event-index": index, "--event-color": category.color } as CSSProperties}
           >
             <i />
             <button type="button" className="event-branch-text" onClick={() => onOpenDate(event)}>
@@ -7500,21 +7516,48 @@ function getTimelineTravelPagePosition(index: number, totalCount: number, page: 
   const pageStartIndex = pointPage * TIMELINE_TRAVEL_POINTS_PER_PAGE;
   const itemIndexInPage = index - pageStartIndex;
   const itemCountInPage = Math.min(TIMELINE_TRAVEL_POINTS_PER_PAGE, Math.max(1, totalCount - pageStartIndex));
-  const progress = itemCountInPage <= 1 ? 0.5 : itemIndexInPage / (itemCountInPage - 1);
-  const safePosition = TIMELINE_TRAVEL_SAFE_START + progress * (TIMELINE_TRAVEL_SAFE_END - TIMELINE_TRAVEL_SAFE_START);
+  const pageStep = getTimelineTravelPageStep();
+  const blockStart = 50 - ((itemCountInPage - 1) * pageStep) / 2;
+  const safePosition =
+    itemCountInPage >= TIMELINE_TRAVEL_POINTS_PER_PAGE
+      ? TIMELINE_TRAVEL_SAFE_START + itemIndexInPage * pageStep
+      : blockStart + itemIndexInPage * pageStep;
 
   return (pointPage - page) * 100 + safePosition;
 }
 
-function getTimelineTravelMarkerPosition(position: number, points: TimelinePoint[], page: number) {
-  if (points.length === 0) return position;
-  const nearestIndex = points.reduce((nearestIndex, point, index) => {
-    const nearestDistance = Math.abs(points[nearestIndex]?.position ?? 0 - position);
-    const pointDistance = Math.abs(point.position - position);
-    return pointDistance < nearestDistance ? index : nearestIndex;
-  }, 0);
+function getTimelineTravelPageStep() {
+  return (TIMELINE_TRAVEL_SAFE_END - TIMELINE_TRAVEL_SAFE_START) / Math.max(1, TIMELINE_TRAVEL_POINTS_PER_PAGE - 1);
+}
 
-  return getTimelineTravelPagePosition(nearestIndex, points.length, page);
+function getTimelineTravelEventPosition(event: LifeEvent, fallbackPosition: number, points: TimelinePoint[], page: number) {
+  if (!isFullDate(event.date) || points.length === 0) return fallbackPosition;
+
+  const [yearText, monthText, dayText] = event.date.split("-");
+  const yearIndex = points.findIndex((point) => point.id === yearText);
+  if (yearIndex < 0) return fallbackPosition;
+
+  const pointPage = Math.floor(yearIndex / TIMELINE_TRAVEL_POINTS_PER_PAGE);
+  const basePosition = getTimelineTravelPagePosition(yearIndex, points.length, page);
+  if (pointPage !== page) return basePosition;
+
+  const pageStartIndex = pointPage * TIMELINE_TRAVEL_POINTS_PER_PAGE;
+  const itemIndexInPage = yearIndex - pageStartIndex;
+  const itemCountInPage = Math.min(TIMELINE_TRAVEL_POINTS_PER_PAGE, Math.max(1, points.length - pageStartIndex));
+  const pageStep = getTimelineTravelPageStep();
+  const yearProgress = getYearProgress(Number(yearText), Number(monthText), Number(dayText));
+  const leftRoom =
+    itemIndexInPage > 0 ? pageStep * 0.42 : Math.min(pageStep * 0.42, basePosition - TIMELINE_TRAVEL_SAFE_START);
+  const rightRoom =
+    itemIndexInPage < itemCountInPage - 1
+      ? pageStep * 0.42
+      : Math.min(pageStep * 0.42, TIMELINE_TRAVEL_SAFE_END - basePosition);
+  const offset =
+    yearProgress < 0.5
+      ? -(0.5 - yearProgress) * 2 * leftRoom
+      : (yearProgress - 0.5) * 2 * rightRoom;
+
+  return Math.min(TIMELINE_TRAVEL_SAFE_END, Math.max(TIMELINE_TRAVEL_SAFE_START, basePosition + offset));
 }
 
 function getLifeMapStarTop(index: number, point: TimelinePoint) {
