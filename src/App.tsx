@@ -1171,6 +1171,7 @@ function App() {
   );
   const quickSearchDateSet = useMemo(() => new Set(quickSearchGroups.map((group) => group.date)), [quickSearchGroups]);
   const isQuickSearchActive = quickSearchQuery.trim().length >= 2;
+  const shouldShowQuickSearch = mode === "year" && timelineView === "line";
   const activeFilterCount = getActiveFilterCount(filter);
   const isExpandedYearTimeline = mode === "year" && timelineView === "line" && points.length > 14;
   const timelineTravelPageCount = isExpandedYearTimeline ? Math.max(2, Math.ceil(points.length / TIMELINE_TRAVEL_POINTS_PER_PAGE)) : 1;
@@ -2358,38 +2359,40 @@ function App() {
           ) : null}
         </div>
 
-        <QuickSearchBox
-          query={quickSearchQuery}
-          groups={quickSearchGroups}
-          isFocused={isQuickSearchFocused}
-          isLoading={isQuickSearchLoading}
-          onChange={setQuickSearchQuery}
-          onFocus={() => setIsQuickSearchFocused(true)}
-          onClose={() => setIsQuickSearchFocused(false)}
-          onClear={() => {
-            setQuickSearchQuery("");
-            setQuickSearchHits([]);
-            setQuickSearchEventHits([]);
-            setIsQuickSearchLoading(false);
-          }}
-          onOpenDate={(date) => {
-            const dayItems = items.filter((item) => item.date === date);
-            setIsQuickSearchFocused(false);
-            setBackDestination(null);
-            setTransitionDirection("forward");
-            setDrillTransition(null);
-            setTimelineView("line");
-            setLifeViewMode("travel");
-            if (isFullDate(date)) {
-              const [year, month] = date.split("-");
-              setSelectedYear(year);
-              setSelectedMonth(month);
-              setMode("day");
-              setSelectedPoint(buildDatePoint(date, dayItems, profile?.birthDate));
-            }
-            playAppSound(SOUND_PATHS.timelineSelect, 0.36);
-          }}
-        />
+        {shouldShowQuickSearch ? (
+          <QuickSearchBox
+            query={quickSearchQuery}
+            groups={quickSearchGroups}
+            isFocused={isQuickSearchFocused}
+            isLoading={isQuickSearchLoading}
+            onChange={setQuickSearchQuery}
+            onFocus={() => setIsQuickSearchFocused(true)}
+            onClose={() => setIsQuickSearchFocused(false)}
+            onClear={() => {
+              setQuickSearchQuery("");
+              setQuickSearchHits([]);
+              setQuickSearchEventHits([]);
+              setIsQuickSearchLoading(false);
+            }}
+            onOpenDate={(date) => {
+              const dayItems = items.filter((item) => item.date === date);
+              setIsQuickSearchFocused(false);
+              setBackDestination(null);
+              setTransitionDirection("forward");
+              setDrillTransition(null);
+              setTimelineView("line");
+              setLifeViewMode("travel");
+              if (isFullDate(date)) {
+                const [year, month] = date.split("-");
+                setSelectedYear(year);
+                setSelectedMonth(month);
+                setMode("day");
+                setSelectedPoint(buildDatePoint(date, dayItems, profile?.birthDate));
+              }
+              playAppSound(SOUND_PATHS.timelineSelect, 0.36);
+            }}
+          />
+        ) : null}
 
         <button type="button" className="settings-toggle" onClick={() => setIsSettingsOpen(true)} aria-label="설정 열기">
           ⚙
