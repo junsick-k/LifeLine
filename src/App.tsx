@@ -2618,7 +2618,7 @@ function App() {
             ) : isLifeMapMode ? (
               <LifeMapView
                 points={points}
-                events={lifeEvents}
+                events={[]}
                 categories={eventCategories}
                 birthDate={profile?.birthDate ?? null}
                 showMilestones={settings.lifeMapMilestonesEnabled}
