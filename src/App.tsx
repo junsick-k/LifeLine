@@ -4592,6 +4592,7 @@ function DayDetail({
   const [eventTitle, setEventTitle] = useState("");
   const [eventDescription, setEventDescription] = useState("");
   const [eventCategoryId, setEventCategoryId] = useState(DEFAULT_BOOKMARK_CATEGORY_ID);
+  const [activeDetailCard, setActiveDetailCard] = useState<DayOverviewChip | null>(null);
   const [isSelectionMode, setIsSelectionMode] = useState(false);
   const [selectedSourcePaths, setSelectedSourcePaths] = useState<string[]>([]);
   const [lastSelectedSourcePath, setLastSelectedSourcePath] = useState<string | null>(null);
@@ -4623,9 +4624,14 @@ function DayDetail({
   const mediaSectionRef = useRef<HTMLDivElement>(null);
 
   const filteredItems = useMemo(() => {
-    if (activeKind === "all") return displayItems;
-    return displayItems.filter((item) => item.kind === activeKind);
-  }, [activeKind, displayItems]);
+    if (activeDetailCard?.id === "media") return displayItems.filter((item) => item.kind === "photo" || item.kind === "video");
+
+    const kindFilteredItems = activeKind === "all" ? displayItems : displayItems.filter((item) => item.kind === activeKind);
+    if (activeDetailCard?.id === "kakao") return kindFilteredItems.filter((item) => item.kind === "chat" && isKakaoTalkRecord(item));
+    if (activeDetailCard?.id === "discord") return kindFilteredItems.filter((item) => item.kind === "chat" && !isKakaoTalkRecord(item));
+
+    return kindFilteredItems;
+  }, [activeDetailCard?.id, activeKind, displayItems]);
 
   const diaryItems = useMemo(
     () => displayItems.filter((item) => item.kind === "diary"),
@@ -4665,15 +4671,17 @@ function DayDetail({
     [displayItems, events, hasLocationRecordForDate, point.items]
   );
   const dayRecordNavCards = useMemo(() => buildDayRecordNavCards(displayItems), [displayItems]);
-  const dayFlowEntries = useMemo(
-    () => buildDayFlowEntries(displayItems, point.items, events),
-    [displayItems, events, point.items]
-  );
+  const dayFlowEntries: DayFlowEntry[] = [];
   const overviewMediaItems = useMemo(
     () => displayItems.filter((item) => item.kind === "photo" || item.kind === "video").slice(0, 8),
     [displayItems]
   );
   const shouldShowEmptyList = filteredItems.length === 0 && !(activeKind === "all" && hasLocationRecordForDate);
+  const isDiaryDetailOpen = activeDetailCard?.section === "diary";
+  const isEventsDetailOpen = activeDetailCard?.section === "events";
+  const isRecordsDetailOpen = activeDetailCard?.section === "records";
+  const isMediaDetailOpen = activeDetailCard?.section === "media";
+  const isListDetailOpen = isRecordsDetailOpen || isMediaDetailOpen;
 
   const tabs = useMemo(() => {
     return [
@@ -4731,7 +4739,6 @@ function DayDetail({
 
   function getDaySectionElement(section: DayOverviewSection) {
     if (section === "map") return mapSectionRef.current;
-    if (section === "flow") return flowSectionRef.current;
     if (section === "events") return eventsSectionRef.current;
     if (section === "diary") return diarySectionRef.current;
     if (section === "media") return mediaSectionRef.current;
@@ -4739,6 +4746,12 @@ function DayDetail({
   }
 
   function scrollToDaySection(chip: DayOverviewChip) {
+    if (chip.section === "map") {
+      openLocationMap();
+      return;
+    }
+
+    setActiveDetailCard((currentCard) => (currentCard?.id === chip.id ? null : chip));
     if (chip.kind) setActiveKind(chip.kind);
 
     window.setTimeout(() => {
@@ -4991,6 +5004,29 @@ function DayDetail({
             </div>
           </div>
         ) : null}
+        <div className="day-primary-card-grid" aria-label="주요 기록 바로가기">
+          <button
+            type="button"
+            className="day-feature-card"
+            data-active={activeDetailCard?.id === "diary-card" ? "true" : "false"}
+            disabled={diaryItems.length === 0}
+            onClick={() => scrollToDaySection({ id: "diary-card", label: "일기", countLabel: `${diaryItems.length.toLocaleString()}개`, section: "diary", kind: "diary" })}
+          >
+            <span>일기</span>
+            <strong>{diaryItems.length > 0 ? "그날의 글 보기" : "남은 일기 없음"}</strong>
+            <small>{diaryItems.length > 0 ? `${diaryItems.length.toLocaleString()}개의 일기가 있습니다.` : "이 날에는 일기가 없습니다."}</small>
+          </button>
+          <button
+            type="button"
+            className="day-feature-card"
+            disabled={!canOpenLocationMap}
+            onClick={() => scrollToDaySection({ id: "map-card", label: "지도", countLabel: "", section: "map" })}
+          >
+            <span>지도</span>
+            <strong>{canOpenLocationMap ? "이동 흔적 보기" : "표시할 위치 없음"}</strong>
+            <small>동선과 GPS 사진을 한곳에서 봅니다.</small>
+          </button>
+        </div>
         {dayOverview.chips.length > 0 ? (
           <div className="day-overview-chips" aria-label="이 날의 기록 바로가기">
             {dayOverview.chips.map((chip) => (
@@ -5026,10 +5062,17 @@ function DayDetail({
         {dayRecordNavCards.length > 0 ? (
           <div className="day-record-nav-grid" aria-label="기록 종류 바로가기">
             {dayRecordNavCards.map((card) => {
+              if (card.id === "diary") return null;
               const icon = RECORD_ICON_REGISTRY[card.iconId];
 
               return (
-                <button type="button" key={card.id} className="day-record-nav-card" onClick={() => scrollToDaySection(card)}>
+                <button
+                  type="button"
+                  key={card.id}
+                  className="day-record-nav-card"
+                  data-active={activeDetailCard?.id === card.id ? "true" : "false"}
+                  onClick={() => scrollToDaySection(card)}
+                >
                   <span className="record-type-icon" data-icon={card.iconId} aria-hidden="true">
                     {icon.assetPath ? <img src={icon.assetPath} alt="" /> : icon.glyph}
                   </span>
@@ -5041,6 +5084,19 @@ function DayDetail({
           </div>
         ) : null}
       </section>
+
+      {activeDetailCard ? (
+        <div className="day-selected-detail-head">
+          <div>
+            <span>선택한 기록</span>
+            <strong>{activeDetailCard.label}</strong>
+            <small>{activeDetailCard.countLabel}</small>
+          </div>
+          <button type="button" onClick={() => setActiveDetailCard(null)}>
+            닫기
+          </button>
+        </div>
+      ) : null}
 
       {dayFlowEntries.length > 0 ? (
         <section
@@ -5067,7 +5123,7 @@ function DayDetail({
         </section>
       ) : null}
 
-      {canOpenLocationMap ? (
+      {false && canOpenLocationMap ? (
         <div
           className="location-map-entry"
           ref={mapSectionRef}
@@ -5083,7 +5139,7 @@ function DayDetail({
         </div>
       ) : null}
 
-      {!point.isUnknown && isFullDate(point.id) ? (
+      {isEventsDetailOpen && !point.isUnknown && isFullDate(point.id) ? (
         <section
           className="life-event-panel"
           ref={eventsSectionRef}
@@ -5129,7 +5185,7 @@ function DayDetail({
         </section>
       ) : null}
 
-      {(activeKind === "all" || activeKind === "diary") && inlineDiaryEntries.length > 0 ? (
+      {isDiaryDetailOpen && (activeKind === "all" || activeKind === "diary") && inlineDiaryEntries.length > 0 ? (
         <div ref={diarySectionRef} data-highlighted={highlightedSection === "diary" ? "true" : "false"}>
           <DayDiarySection
             entries={inlineDiaryEntries}
@@ -5140,6 +5196,7 @@ function DayDetail({
         </div>
       ) : null}
 
+      {isListDetailOpen ? (
       <div className="day-toolbar">
         <div className="day-kind-tabs" role="tablist" aria-label="기록 종류">
           {tabs.map((tab) => (
@@ -5179,8 +5236,9 @@ function DayDetail({
           </button>
         </div>
       </div>
+      ) : null}
 
-      {(isSelectionMode || selectedItems.length > 0) ? (
+      {isListDetailOpen && (isSelectionMode || selectedItems.length > 0) ? (
         <div className="selection-dock" role="status" aria-live="polite">
           <strong>{selectedItems.length.toLocaleString()}개 선택됨</strong>
           <span>{isSelectionMode ? "그냥 클릭하면 선택, Shift 클릭하면 구간 선택" : "Ctrl/Shift 클릭으로 선택 가능"}</span>
@@ -5196,6 +5254,7 @@ function DayDetail({
         </div>
       ) : null}
 
+      {isListDetailOpen ? (
       <div className="day-gallery-view" ref={recordsSectionRef} data-highlighted={highlightedSection === "records" ? "true" : "false"}>
         {shouldShowEmptyList ? (
           <div className="empty-day-note">
@@ -5205,7 +5264,7 @@ function DayDetail({
           </div>
         ) : null}
 
-        {galleryDocumentItems.length > 0 ? (
+        {isRecordsDetailOpen && galleryDocumentItems.length > 0 ? (
           <div className="gallery-document-strip">
             {galleryDocumentItems.map((item) => (
               <DayRecordCard
@@ -5226,7 +5285,7 @@ function DayDetail({
           </div>
         ) : null}
 
-        {galleryMediaItems.length > 0 ? (
+        {isMediaDetailOpen && galleryMediaItems.length > 0 ? (
           <div className="gallery-photo-grid" ref={mediaSectionRef} data-highlighted={highlightedSection === "media" ? "true" : "false"}>
             {galleryMediaItems.map((item) => (
               <div className={`gallery-photo-tile-wrap ${selectedSourcePaths.includes(item.source_path) ? "selected" : ""}`} key={item.path}>
@@ -5277,6 +5336,7 @@ function DayDetail({
           </div>
         ) : null}
       </div>
+      ) : null}
 
       {chatView ? (
         <ChatDayPanel chatView={chatView} onClose={() => setChatView(null)} />

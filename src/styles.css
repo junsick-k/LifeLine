@@ -5278,14 +5278,20 @@ h2 {
   font-size: 0.78rem;
 }
 
+.day-primary-card-grid,
 .day-feature-card-grid,
 .day-record-nav-grid {
   display: grid;
   gap: 10px;
 }
 
+.day-primary-card-grid,
 .day-feature-card-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.day-overview-card > .day-feature-card-grid {
+  display: none;
 }
 
 .day-record-nav-grid {
@@ -5334,6 +5340,17 @@ h2 {
     0 0 0 1px rgba(228, 179, 99, 0.05),
     0 18px 44px rgba(0, 0, 0, 0.22),
     0 0 34px rgba(228, 179, 99, 0.1);
+}
+
+.day-feature-card[data-active="true"],
+.day-record-nav-card[data-active="true"] {
+  border-color: rgba(228, 179, 99, 0.42);
+  background:
+    radial-gradient(circle at 18% 0%, rgba(228, 179, 99, 0.2), transparent 8rem),
+    rgba(228, 179, 99, 0.075);
+  box-shadow:
+    0 0 0 1px rgba(228, 179, 99, 0.08),
+    0 0 34px rgba(228, 179, 99, 0.13);
 }
 
 .day-feature-card:disabled {
@@ -5438,6 +5455,48 @@ h2 {
   color: rgba(239, 247, 232, 0.48);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.day-selected-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 13px 15px;
+  border: 1px solid rgba(228, 179, 99, 0.16);
+  border-radius: 22px;
+  background:
+    radial-gradient(circle at 10% 0%, rgba(228, 179, 99, 0.12), transparent 12rem),
+    rgba(255, 255, 255, 0.034);
+}
+
+.day-selected-detail-head span {
+  color: rgba(228, 179, 99, 0.72);
+  font-size: 0.7rem;
+  font-weight: 950;
+  letter-spacing: 0.13em;
+}
+
+.day-selected-detail-head strong {
+  display: block;
+  margin-top: 3px;
+  color: rgba(248, 232, 198, 0.94);
+  font-size: 1.1rem;
+}
+
+.day-selected-detail-head small {
+  color: rgba(239, 247, 232, 0.52);
+  font-weight: 850;
+}
+
+.day-selected-detail-head button {
+  border: 1px solid rgba(228, 179, 99, 0.18);
+  border-radius: 999px;
+  padding: 8px 12px;
+  color: #f8e8c6;
+  background: rgba(228, 179, 99, 0.08);
+  font-weight: 950;
 }
 
 .day-media-preview {
@@ -7196,6 +7255,7 @@ h2 {
   }
 
   .day-overview-topline,
+  .day-primary-card-grid,
   .day-feature-card-grid {
     grid-template-columns: 1fr;
   }
