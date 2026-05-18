@@ -2317,7 +2317,7 @@ function App() {
     <>
     <main className={`lifeline-stage app-main ${introState === "intro" ? "intro-playing" : "ready-main"} motion-${settings.motionLevel}`}>
       <header className="topbar">
-        <div>
+        <div className="topbar-brand">
           <p className="kicker">LifeLine</p>
           <h1>개인 생애 아카이브</h1>
           <p className="topbar-subtitle">사진, 일기, 채팅, 영상을 날짜별로 정리합니다.</p>
@@ -2811,6 +2811,7 @@ function QuickSearchBox({
         if (!event.currentTarget.contains(event.relatedTarget)) onClose();
       }}
     >
+      <span className="quick-search-icon" aria-hidden="true">🔍</span>
       <input
         value={query}
         onChange={(event) => onChange(event.target.value)}
