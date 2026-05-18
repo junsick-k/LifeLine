@@ -4234,6 +4234,8 @@ function DayDetail({
   onRequestDelete: (items: ArchiveItem[]) => void;
 }) {
   const summary = getKindSummary(point.items);
+  const displayItems = useMemo(() => point.items.filter((item) => item.kind !== "location"), [point.items]);
+  const displaySummary = useMemo(() => getKindSummary(displayItems), [displayItems]);
   const [activeKind, setActiveKind] = useState<ArchiveKind | "all">("all");
   const [isEventFormOpen, setIsEventFormOpen] = useState(false);
   const [eventTitle, setEventTitle] = useState("");
@@ -4263,13 +4265,13 @@ function DayDetail({
   const [inlineDiaryEntries, setInlineDiaryEntries] = useState<InlineDiaryEntry[]>([]);
 
   const filteredItems = useMemo(() => {
-    if (activeKind === "all") return point.items;
-    return point.items.filter((item) => item.kind === activeKind);
-  }, [activeKind, point.items]);
+    if (activeKind === "all") return displayItems;
+    return displayItems.filter((item) => item.kind === activeKind);
+  }, [activeKind, displayItems]);
 
   const diaryItems = useMemo(
-    () => point.items.filter((item) => item.kind === "diary"),
-    [point.items]
+    () => displayItems.filter((item) => item.kind === "diary"),
+    [displayItems]
   );
   const locationSourceItems = useMemo(
     () => getUniqueSourceItems(allItems.filter((item) => item.kind === "location")),
@@ -4303,25 +4305,25 @@ function DayDetail({
 
   const tabs = useMemo(() => {
     return [
-      { id: "all" as const, label: "전체", count: point.items.length },
-      ...summary.map(({ kind, count }) => ({
+      { id: "all" as const, label: "전체", count: displayItems.length },
+      ...displaySummary.map(({ kind, count }) => ({
         id: kind,
         label: KIND_LABEL[kind],
         count
       }))
     ];
-  }, [point.items.length, summary]);
+  }, [displayItems.length, displaySummary]);
   const selectedItems = useMemo(
-    () => getUniqueSourceItems(point.items.filter((item) => selectedSourcePaths.includes(item.source_path))),
-    [point.items, selectedSourcePaths]
+    () => getUniqueSourceItems(displayItems.filter((item) => selectedSourcePaths.includes(item.source_path))),
+    [displayItems, selectedSourcePaths]
   );
   const filteredSelectionItems = useMemo(() => getUniqueSourceItems(filteredItems), [filteredItems]);
 
   useEffect(() => {
-    const availableSourcePaths = new Set(point.items.map((item) => item.source_path));
+    const availableSourcePaths = new Set(displayItems.map((item) => item.source_path));
     setSelectedSourcePaths((currentPaths) => currentPaths.filter((path) => availableSourcePaths.has(path)));
     setLastSelectedSourcePath((currentPath) => (currentPath && availableSourcePaths.has(currentPath) ? currentPath : null));
-  }, [point.items]);
+  }, [displayItems]);
 
   function toggleSelectedItem(item: ArchiveItem) {
     setSelectedSourcePaths((currentPaths) =>
@@ -4344,7 +4346,7 @@ function DayDetail({
   }
 
   function selectAllDayItems() {
-    const paths = getUniqueSourcePaths(point.items);
+    const paths = getUniqueSourcePaths(displayItems);
     setSelectedSourcePaths(paths);
     setLastSelectedSourcePath(paths[paths.length - 1] ?? null);
     setIsSelectionMode(true);
@@ -4645,7 +4647,7 @@ function DayDetail({
           <button type="button" onClick={selectFilteredItems} disabled={filteredSelectionItems.length === 0}>
             현재 보기 전체 선택
           </button>
-          <button type="button" onClick={selectAllDayItems} disabled={point.items.length === 0}>
+          <button type="button" onClick={selectAllDayItems} disabled={displayItems.length === 0}>
             이 날 전체 선택
           </button>
           <button type="button" className="danger-button" onClick={() => onRequestDelete(selectedItems)} disabled={selectedItems.length === 0}>
