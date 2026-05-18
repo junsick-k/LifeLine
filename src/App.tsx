@@ -103,13 +103,24 @@ type DayLocationMapData = {
   warnings: string[];
 };
 
-type DayOverviewSection = "map" | "events" | "diary" | "records" | "media";
+type DayOverviewSection = "map" | "flow" | "events" | "diary" | "records" | "media";
 type DayOverviewChip = {
   id: string;
   label: string;
   countLabel: string;
   section: DayOverviewSection;
   kind?: ArchiveKind | "all";
+};
+type DayRecordNavCard = DayOverviewChip & {
+  iconId: RecordIconId;
+  priority: number;
+};
+type DayFlowEntry = {
+  id: string;
+  timeLabel: string;
+  sortMinute: number | null;
+  title: string;
+  meta: string;
 };
 
 type ArchiveSearchDateGroup = {
@@ -4422,6 +4433,130 @@ function buildDayOverviewSentence({
   return "조용하지만 몇 개의 기록이 남아 있는 날입니다.";
 }
 
+function buildDayRecordNavCards(displayItems: ArchiveItem[]): DayRecordNavCard[] {
+  const photoCount = displayItems.filter((item) => item.kind === "photo").length;
+  const videoCount = displayItems.filter((item) => item.kind === "video").length;
+  const diaryCount = displayItems.filter((item) => item.kind === "diary").length;
+  const kakaoItems = displayItems.filter((item) => item.kind === "chat" && isKakaoTalkRecord(item));
+  const discordItems = displayItems.filter((item) => item.kind === "chat" && !isKakaoTalkRecord(item));
+  const calendarCount = displayItems.filter((item) => item.kind === "calendar").length;
+  const musicCount = displayItems.filter((item) => item.kind === "music").length;
+  const textCount = displayItems.filter((item) => item.kind === "text").length;
+  const otherCount = displayItems.filter((item) => item.kind === "other" || item.kind === "unknown").length;
+  const cards: DayRecordNavCard[] = [];
+
+  if (photoCount + videoCount > 0) {
+    cards.push({
+      id: "media",
+      label: "사진/영상",
+      countLabel: [photoCount > 0 ? `사진 ${photoCount.toLocaleString()}장` : null, videoCount > 0 ? `영상 ${videoCount.toLocaleString()}개` : null]
+        .filter(Boolean)
+        .join(" · "),
+      section: "media",
+      kind: "all",
+      iconId: photoCount > 0 ? "photo" : "video",
+      priority: 1
+    });
+  }
+  if (diaryCount > 0) {
+    cards.push({ id: "diary", label: "일기", countLabel: `${diaryCount.toLocaleString()}개`, section: "diary", kind: "diary", iconId: "diary", priority: 2 });
+  }
+  if (kakaoItems.length > 0) {
+    cards.push({ id: "kakao", label: "카카오톡", countLabel: getChatOverviewCountLabel(kakaoItems), section: "records", kind: "chat", iconId: "kakao", priority: 3 });
+  }
+  if (discordItems.length > 0) {
+    cards.push({ id: "discord", label: "디스코드", countLabel: getChatOverviewCountLabel(discordItems), section: "records", kind: "chat", iconId: "discord", priority: 4 });
+  }
+  if (calendarCount > 0) {
+    cards.push({ id: "calendar", label: "캘린더", countLabel: `일정 ${calendarCount.toLocaleString()}개`, section: "records", kind: "calendar", iconId: "calendar", priority: 5 });
+  }
+  if (musicCount > 0) {
+    cards.push({ id: "music", label: "음악", countLabel: `${musicCount.toLocaleString()}곡`, section: "records", kind: "music", iconId: "music", priority: 6 });
+  }
+  if (textCount > 0) {
+    cards.push({ id: "text", label: "PDF/TXT", countLabel: `문서 ${textCount.toLocaleString()}개`, section: "records", kind: "text", iconId: "text", priority: 7 });
+  }
+  if (otherCount > 0) {
+    cards.push({ id: "other", label: "기타 기록", countLabel: `${otherCount.toLocaleString()}개`, section: "records", kind: "all", iconId: "other", priority: 9 });
+  }
+
+  return cards.sort((left, right) => left.priority - right.priority);
+}
+
+function buildDayFlowEntries(displayItems: ArchiveItem[], allDayItems: ArchiveItem[], events: LifeEvent[]): DayFlowEntry[] {
+  const entries: DayFlowEntry[] = [];
+
+  if (allDayItems.some((item) => item.kind === "location")) {
+    entries.push({
+      id: "location-flow",
+      timeLabel: "이동",
+      sortMinute: -2,
+      title: "이동 기록",
+      meta: "지도에서 그날의 동선을 확인할 수 있습니다."
+    });
+  }
+
+  events.forEach((event) => {
+    entries.push({
+      id: `event-${event.id}`,
+      timeLabel: "중요",
+      sortMinute: -1,
+      title: event.title,
+      meta: event.description || "중요한 순간으로 표시된 기록입니다."
+    });
+  });
+
+  displayItems.forEach((item) => {
+    const time = getArchiveItemTimeLabel(item);
+    entries.push({
+      id: item.path,
+      timeLabel: time?.label ?? "시간 미상",
+      sortMinute: time?.minute ?? null,
+      title: getRecordTitle(item),
+      meta: getDayFlowMeta(item)
+    });
+  });
+
+  return entries.sort((left, right) => {
+    if (left.sortMinute === null && right.sortMinute === null) return left.title.localeCompare(right.title);
+    if (left.sortMinute === null) return 1;
+    if (right.sortMinute === null) return -1;
+    return left.sortMinute - right.sortMinute;
+  });
+}
+
+function getArchiveItemTimeLabel(item: ArchiveItem) {
+  const readable = extractReadableDateTime(`${item.name} ${item.source_path}`);
+  if (readable?.startsWith(item.date) && readable.length >= 16) {
+    const timeLabel = readable.slice(11, 16);
+    const [hour, minute] = timeLabel.split(":").map(Number);
+    if (Number.isFinite(hour) && Number.isFinite(minute)) return { label: timeLabel, minute: hour * 60 + minute };
+  }
+
+  const modifiedDate = new Date(item.modified_ms);
+  if (!Number.isNaN(modifiedDate.getTime()) && toDateInputValue(modifiedDate) === item.date) {
+    const hour = modifiedDate.getHours();
+    const minute = modifiedDate.getMinutes();
+    return {
+      label: `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`,
+      minute: hour * 60 + minute
+    };
+  }
+
+  return null;
+}
+
+function getDayFlowMeta(item: ArchiveItem) {
+  if (item.kind === "chat") return isKakaoTalkRecord(item) ? "카카오톡 대화" : "디스코드 대화";
+  if (item.kind === "photo") return "사진";
+  if (item.kind === "video") return "영상";
+  if (item.kind === "diary") return "일기";
+  if (item.kind === "calendar") return "캘린더 일정";
+  if (item.kind === "music") return "음악";
+  if (item.kind === "text") return "문서";
+  return KIND_LABEL[item.kind];
+}
+
 function DayDetail({
   point,
   allItems,
@@ -4481,6 +4616,7 @@ function DayDetail({
   const [inlineDiaryEntries, setInlineDiaryEntries] = useState<InlineDiaryEntry[]>([]);
   const [highlightedSection, setHighlightedSection] = useState<DayOverviewSection | null>(null);
   const mapSectionRef = useRef<HTMLDivElement>(null);
+  const flowSectionRef = useRef<HTMLElement>(null);
   const eventsSectionRef = useRef<HTMLElement>(null);
   const diarySectionRef = useRef<HTMLDivElement>(null);
   const recordsSectionRef = useRef<HTMLDivElement>(null);
@@ -4527,6 +4663,11 @@ function DayDetail({
   const dayOverview = useMemo(
     () => buildDayOverview(displayItems, point.items, events, hasLocationRecordForDate),
     [displayItems, events, hasLocationRecordForDate, point.items]
+  );
+  const dayRecordNavCards = useMemo(() => buildDayRecordNavCards(displayItems), [displayItems]);
+  const dayFlowEntries = useMemo(
+    () => buildDayFlowEntries(displayItems, point.items, events),
+    [displayItems, events, point.items]
   );
   const overviewMediaItems = useMemo(
     () => displayItems.filter((item) => item.kind === "photo" || item.kind === "video").slice(0, 8),
@@ -4590,6 +4731,7 @@ function DayDetail({
 
   function getDaySectionElement(section: DayOverviewSection) {
     if (section === "map") return mapSectionRef.current;
+    if (section === "flow") return flowSectionRef.current;
     if (section === "events") return eventsSectionRef.current;
     if (section === "diary") return diarySectionRef.current;
     if (section === "media") return mediaSectionRef.current;
@@ -4804,10 +4946,24 @@ function DayDetail({
       </div>
 
       <section className="day-overview-card">
-        <div className="day-overview-copy">
+        <div className="day-overview-topline">
+          <div className="day-overview-copy">
           <span>남아 있는 기록</span>
           <strong>{dayOverview.sentence}</strong>
           <p>{dayOverview.summaryText}</p>
+          </div>
+          {!point.isUnknown && isFullDate(point.id) ? (
+            <button
+              type="button"
+              className="day-event-quick-add"
+              onClick={() => {
+                setIsEventFormOpen(true);
+                scrollToDaySection({ id: "events-add", label: "중요한 순간", countLabel: "", section: "events" });
+              }}
+            >
+              + 중요한 순간
+            </button>
+          ) : null}
         </div>
         {overviewMediaItems.length > 0 ? (
           <div className="day-media-preview">
@@ -4845,7 +5001,71 @@ function DayDetail({
             ))}
           </div>
         ) : null}
+        <div className="day-feature-card-grid" aria-label="하루 주요 기능">
+          <button
+            type="button"
+            className="day-feature-card"
+            disabled={!canOpenLocationMap}
+            onClick={() => scrollToDaySection({ id: "map-card", label: "지도", countLabel: "", section: "map" })}
+          >
+            <span>지도</span>
+            <strong>{canOpenLocationMap ? "이동 흔적 보기" : "표시할 위치 없음"}</strong>
+            <small>동선과 GPS 사진을 한곳에서 봅니다.</small>
+          </button>
+          <button
+            type="button"
+            className="day-feature-card"
+            disabled={dayFlowEntries.length === 0}
+            onClick={() => scrollToDaySection({ id: "flow-card", label: "하루 흐름", countLabel: "", section: "flow" })}
+          >
+            <span>하루 흐름</span>
+            <strong>시간순으로 보기</strong>
+            <small>{dayFlowEntries.length > 0 ? `${dayFlowEntries.length.toLocaleString()}개의 흔적` : "흐름을 만들 기록이 없습니다."}</small>
+          </button>
+        </div>
+        {dayRecordNavCards.length > 0 ? (
+          <div className="day-record-nav-grid" aria-label="기록 종류 바로가기">
+            {dayRecordNavCards.map((card) => {
+              const icon = RECORD_ICON_REGISTRY[card.iconId];
+
+              return (
+                <button type="button" key={card.id} className="day-record-nav-card" onClick={() => scrollToDaySection(card)}>
+                  <span className="record-type-icon" data-icon={card.iconId} aria-hidden="true">
+                    {icon.assetPath ? <img src={icon.assetPath} alt="" /> : icon.glyph}
+                  </span>
+                  <span>{card.label}</span>
+                  <b>{card.countLabel}</b>
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
       </section>
+
+      {dayFlowEntries.length > 0 ? (
+        <section
+          className="day-flow-section"
+          ref={flowSectionRef}
+          data-highlighted={highlightedSection === "flow" ? "true" : "false"}
+        >
+          <div className="day-flow-head">
+            <span>DAY FLOW</span>
+            <strong>하루 흐름</strong>
+            <p>시간이 보이는 기록을 먼저 이어보고, 시간 미상 기록은 아래쪽에 모았습니다.</p>
+          </div>
+          <div className="day-flow-list">
+            {dayFlowEntries.slice(0, 12).map((entry) => (
+              <article className="day-flow-item" key={entry.id}>
+                <time>{entry.timeLabel}</time>
+                <div>
+                  <strong>{entry.title}</strong>
+                  <small>{entry.meta}</small>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      ) : null}
 
       {canOpenLocationMap ? (
         <div
