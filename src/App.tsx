@@ -416,6 +416,9 @@ const LIFE_DIRECT_IMPORTS_STORAGE_KEY = "lifeline-direct-imports";
 const INTRO_DURATION_MS = 11200;
 const DEFAULT_DIARY_PATTERNS = ["diary", "journal", "haema", "일기", "yyyy-mm", "yyyymm", "yy-mm-dd"];
 const DEFAULT_BOOKMARK_CATEGORY_ID = "other";
+const TIMELINE_TRAVEL_POINTS_PER_PAGE = 10;
+const TIMELINE_TRAVEL_SAFE_START = 12;
+const TIMELINE_TRAVEL_SAFE_END = 88;
 const DEFAULT_BOOKMARK_CATEGORIES: BookmarkCategory[] = [
   {
     id: "meeting",
@@ -1141,9 +1144,9 @@ function App() {
   const isQuickSearchActive = quickSearchQuery.trim().length >= 2;
   const activeFilterCount = getActiveFilterCount(filter);
   const isExpandedYearTimeline = mode === "year" && timelineView === "line" && points.length > 14;
-  const timelineTravelPageCount = isExpandedYearTimeline ? Math.max(2, Math.ceil(points.length / 12)) : 1;
+  const timelineTravelPageCount = isExpandedYearTimeline ? Math.max(2, Math.ceil(points.length / TIMELINE_TRAVEL_POINTS_PER_PAGE)) : 1;
   const maxTimelineTravelPage = timelineTravelPageCount - 1;
-  const yearTimelineTravelPageCount = yearPoints.length > 14 ? Math.max(2, Math.ceil(yearPoints.length / 12)) : 1;
+  const yearTimelineTravelPageCount = yearPoints.length > 14 ? Math.max(2, Math.ceil(yearPoints.length / TIMELINE_TRAVEL_POINTS_PER_PAGE)) : 1;
   const maxYearTimelineTravelPage = yearTimelineTravelPageCount - 1;
   const isLifeMapMode = lifeViewMode === "map" && mode === "year" && timelineView === "line";
   const shouldShowPresentLabel = !isExpandedYearTimeline || timelineTravelPage >= maxTimelineTravelPage;
@@ -2630,7 +2633,7 @@ function App() {
 
                 {points.map((point, index) => {
                   const displayPosition = isExpandedYearTimeline
-                    ? getTimelineDisplayPosition(point.position, timelineTravelPage, timelineTravelPageCount)
+                    ? getTimelineTravelPagePosition(index, points.length, timelineTravelPage)
                     : point.position;
                   const isPageVisible = isTimelineDisplayPositionVisible(displayPosition);
 
@@ -2889,7 +2892,7 @@ function TimelineEventMarkers({
     <span className="event-marker-layer" aria-label="중요한 순간">
       {markers.slice(0, 8).map(({ event, position, side, tone }, index) => {
         const displayPosition =
-          travelPageCount > 1 ? getTimelineDisplayPosition(position, travelPage, travelPageCount) : position;
+          travelPageCount > 1 ? getTimelineTravelMarkerPosition(position, points, travelPage) : position;
         if (!isTimelineDisplayPositionVisible(displayPosition)) return null;
         const category = getBookmarkCategory(event, categories);
 
@@ -7488,13 +7491,30 @@ function getYearProgress(year: number, month: number, day: number) {
   return Math.min(0.98, Math.max(0, (current - start) / (end - start)));
 }
 
-function getTimelineDisplayPosition(position: number, page: number, pageCount: number) {
-  if (pageCount <= 1) return position;
-  return (position / 100) * pageCount * 100 - page * 100;
-}
-
 function isTimelineDisplayPositionVisible(position: number) {
   return position >= 8 && position <= 92;
+}
+
+function getTimelineTravelPagePosition(index: number, totalCount: number, page: number) {
+  const pointPage = Math.floor(index / TIMELINE_TRAVEL_POINTS_PER_PAGE);
+  const pageStartIndex = pointPage * TIMELINE_TRAVEL_POINTS_PER_PAGE;
+  const itemIndexInPage = index - pageStartIndex;
+  const itemCountInPage = Math.min(TIMELINE_TRAVEL_POINTS_PER_PAGE, Math.max(1, totalCount - pageStartIndex));
+  const progress = itemCountInPage <= 1 ? 0.5 : itemIndexInPage / (itemCountInPage - 1);
+  const safePosition = TIMELINE_TRAVEL_SAFE_START + progress * (TIMELINE_TRAVEL_SAFE_END - TIMELINE_TRAVEL_SAFE_START);
+
+  return (pointPage - page) * 100 + safePosition;
+}
+
+function getTimelineTravelMarkerPosition(position: number, points: TimelinePoint[], page: number) {
+  if (points.length === 0) return position;
+  const nearestIndex = points.reduce((nearestIndex, point, index) => {
+    const nearestDistance = Math.abs(points[nearestIndex]?.position ?? 0 - position);
+    const pointDistance = Math.abs(point.position - position);
+    return pointDistance < nearestDistance ? index : nearestIndex;
+  }, 0);
+
+  return getTimelineTravelPagePosition(nearestIndex, points.length, page);
 }
 
 function getLifeMapStarTop(index: number, point: TimelinePoint) {
