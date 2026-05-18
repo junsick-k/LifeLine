@@ -2254,6 +2254,8 @@ h2 {
   display: inline-flex;
   justify-self: end;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 12px;
 }
 
@@ -2348,6 +2350,115 @@ h2 {
     0 0 22px rgba(228, 179, 99, 0.24),
     0 0 62px rgba(228, 179, 99, 0.08);
   transform: translateY(-50%);
+}
+
+.life-map-field[data-life-range="true"] .life-map-thread {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(228, 179, 99, 0.18) 4%,
+    rgba(255, 225, 163, 0.52) var(--life-now-position, 50%),
+    rgba(127, 136, 132, 0.24) var(--life-now-position, 50%),
+    rgba(127, 136, 132, 0.1) 96%,
+    transparent 100%
+  );
+  box-shadow:
+    0 0 22px rgba(228, 179, 99, 0.18),
+    0 0 52px rgba(127, 136, 132, 0.06);
+}
+
+.life-map-field[data-life-range="true"] .life-map-end-label {
+  opacity: 0;
+}
+
+.life-map-range-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.life-map-range-future {
+  position: absolute;
+  right: 4%;
+  top: 50%;
+  height: 1px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(170, 178, 174, 0.22), rgba(170, 178, 174, 0.04));
+  box-shadow: 0 0 22px rgba(170, 178, 174, 0.05);
+  transform: translateY(-50%);
+}
+
+.life-map-range-marker {
+  position: absolute;
+  top: 50%;
+  display: grid;
+  min-width: 58px;
+  justify-items: center;
+  gap: 6px;
+  color: rgba(226, 232, 229, 0.42);
+  font-size: 0.56rem;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  text-align: center;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.life-map-range-marker i {
+  display: block;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(180, 188, 184, 0.54);
+  box-shadow:
+    0 0 0 5px rgba(180, 188, 184, 0.035),
+    0 0 18px rgba(180, 188, 184, 0.12);
+}
+
+.life-map-range-marker b {
+  font-weight: 900;
+  white-space: nowrap;
+  text-shadow: 0 0 12px rgba(226, 232, 229, 0.08);
+}
+
+.life-map-range-marker-now {
+  color: rgba(248, 232, 198, 0.58);
+}
+
+.life-map-range-marker-now i {
+  width: 12px;
+  height: 12px;
+  background: rgba(248, 232, 198, 0.78);
+  box-shadow:
+    0 0 0 8px rgba(248, 232, 198, 0.055),
+    0 0 26px rgba(248, 232, 198, 0.24);
+  animation: quietEventRipple 8.6s ease-out infinite;
+}
+
+.life-map-range-marker-hundred {
+  color: rgba(226, 232, 229, 0.3);
+}
+
+.life-map-range-marker-hundred i {
+  width: 7px;
+  height: 7px;
+  background: rgba(170, 178, 174, 0.32);
+  box-shadow: 0 0 14px rgba(170, 178, 174, 0.08);
+}
+
+.life-map-range-note {
+  position: absolute;
+  left: var(--life-now-position, 50%);
+  top: calc(50% + 44px);
+  width: min(230px, 42vw);
+  color: rgba(248, 232, 198, 0.48);
+  font-size: 0.64rem;
+  font-weight: 850;
+  line-height: 1.35;
+  text-align: center;
+  text-shadow: 0 0 16px rgba(228, 179, 99, 0.12);
+  transform: translateX(-50%);
 }
 
 .life-map-milestone-layer {
@@ -6676,6 +6787,7 @@ h2 {
 .motion-reduced .life-map-star::before,
 .motion-reduced .life-map-event em::after,
 .motion-reduced .life-map-milestone,
+.motion-reduced .life-map-range-marker-now i,
 .motion-reduced .event-branch i::after,
 .motion-reduced .life-map-dust,
 .motion-reduced .time-signal[data-heat="high"]:not([data-birth="true"]) .signal-core::before,
@@ -6699,6 +6811,7 @@ h2 {
 .motion-off .life-map-star::before,
 .motion-off .life-map-event em::after,
 .motion-off .life-map-milestone,
+.motion-off .life-map-range-marker-now i,
 .motion-off .event-branch i::after,
 .motion-off .life-map-dust,
 .motion-off .time-signal[data-heat="high"]:not([data-birth="true"]) .signal-core::before,

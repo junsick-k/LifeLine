@@ -143,6 +143,7 @@ type AppSettings = {
   showIntroOnLaunch: boolean;
   motionLevel: MotionLevel;
   lifeMapMilestonesEnabled: boolean;
+  lifeMapRangeEnabled: boolean;
   diaryPatterns: string[];
 };
 
@@ -396,6 +397,14 @@ type LifeMapMilestone = {
   kind: "age" | "school" | "adult";
 };
 
+type LifeMapRange = {
+  birthDate: string;
+  todayDate: string;
+  hundredDate: string;
+  nowPosition: number;
+  progressPercent: number;
+};
+
 type AppIntroState = "setup" | "intro" | "ready";
 type LifeEventScope = "major" | "minor";
 type BackDestination = "home" | "today" | "stats";
@@ -490,6 +499,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   showIntroOnLaunch: true,
   motionLevel: "full",
   lifeMapMilestonesEnabled: true,
+  lifeMapRangeEnabled: false,
   diaryPatterns: DEFAULT_DIARY_PATTERNS
 };
 
@@ -2609,10 +2619,14 @@ function App() {
                 categories={eventCategories}
                 birthDate={profile?.birthDate ?? null}
                 showMilestones={settings.lifeMapMilestonesEnabled}
+                showLifeRange={settings.lifeMapRangeEnabled}
                 onSelect={selectPoint}
                 onOpenDate={openEventDate}
                 onToggleMilestones={(enabled) =>
                   setSettings((currentSettings) => ({ ...currentSettings, lifeMapMilestonesEnabled: enabled }))
+                }
+                onToggleLifeRange={(enabled) =>
+                  setSettings((currentSettings) => ({ ...currentSettings, lifeMapRangeEnabled: enabled }))
                 }
               />
             ) : (
@@ -2964,21 +2978,27 @@ function LifeMapView({
   categories,
   birthDate,
   showMilestones,
+  showLifeRange,
   onSelect,
   onOpenDate,
-  onToggleMilestones
+  onToggleMilestones,
+  onToggleLifeRange
 }: {
   points: TimelinePoint[];
   events: LifeEvent[];
   categories: BookmarkCategory[];
   birthDate: string | null;
   showMilestones: boolean;
+  showLifeRange: boolean;
   onSelect: (point: TimelinePoint) => void;
   onOpenDate: (event: LifeEvent) => void;
   onToggleMilestones: (enabled: boolean) => void;
+  onToggleLifeRange: (enabled: boolean) => void;
 }) {
   const [activeMilestoneId, setActiveMilestoneId] = useState<string | null>(null);
   const milestones = useMemo(() => buildLifeMapMilestones(birthDate), [birthDate]);
+  const lifeRange = useMemo(() => buildLifeMapRange(birthDate), [birthDate]);
+  const shouldShowLifeRange = showLifeRange && Boolean(lifeRange);
   const importantEvents = events
     .filter((event) => isFullDate(event.date) && event.scope !== "minor")
     .sort((left, right) => left.date.localeCompare(right.date));
@@ -3009,17 +3029,55 @@ function LifeMapView({
             />
             <span>생애 이정표</span>
           </label>
+          <label className="life-map-milestone-toggle">
+            <input
+              type="checkbox"
+              checked={showLifeRange}
+              onChange={(event) => onToggleLifeRange(event.target.checked)}
+            />
+            <span>생애 범위</span>
+          </label>
           <span>Now</span>
         </div>
       </div>
-      <div className="life-map-field">
+      <div
+        className="life-map-field"
+        data-life-range={shouldShowLifeRange ? "true" : "false"}
+        style={
+          lifeRange
+            ? ({
+                "--life-now-position": `${lifeRange.nowPosition}%`
+              } as CSSProperties)
+            : undefined
+        }
+      >
         <span className="life-map-end-label life-map-end-label-birth">BIRTH</span>
         <span className="life-map-end-label life-map-end-label-now">NOW</span>
         <span className="life-map-thread" />
+        {shouldShowLifeRange && lifeRange ? (
+          <span className="life-map-range-layer" aria-label="생애 범위">
+            <span className="life-map-range-future" style={{ left: `${lifeRange.nowPosition}%` } as CSSProperties} />
+            <span className="life-map-range-marker life-map-range-marker-birth" style={{ left: "4%" }}>
+              <i />
+              <b>시작</b>
+            </span>
+            <span className="life-map-range-marker life-map-range-marker-now" style={{ left: `${lifeRange.nowPosition}%` }}>
+              <i />
+              <b>지금</b>
+            </span>
+            <span className="life-map-range-marker life-map-range-marker-hundred" style={{ left: "96%" }}>
+              <i />
+              <b>100세 기준</b>
+            </span>
+            <span className="life-map-range-note">
+              100세 기준, 지금까지 지나온 시간 {lifeRange.progressPercent}%
+            </span>
+          </span>
+        ) : null}
         {showMilestones && milestones.length > 0 ? (
           <span className="life-map-milestone-layer" aria-label="생애 이정표">
             {milestones.map((milestone, index) => {
-              const position = getLifeMapEventPosition(points, milestone.date);
+              const position = getLifeMapDatePosition(points, milestone.date, shouldShowLifeRange ? lifeRange : null);
               if (position === null) return null;
 
               return (
@@ -3063,7 +3121,7 @@ function LifeMapView({
               key={point.id}
               onClick={() => onSelect(point)}
               style={{
-                left: `${point.position}%`,
+                left: `${getLifeMapPointPosition(point, shouldShowLifeRange ? lifeRange : null)}%`,
                 top: `${getLifeMapStarTop(index, point)}%`,
                 "--signal-index": index
               } as CSSProperties}
@@ -3089,7 +3147,7 @@ function LifeMapView({
           );
         })}
         {importantEvents.slice(0, 14).map((event, index) => {
-          const position = getLifeMapEventPosition(points, event.date);
+          const position = getLifeMapDatePosition(points, event.date, shouldShowLifeRange ? lifeRange : null);
           if (position === null) return null;
           const category = getBookmarkCategory(event, categories);
 
@@ -6746,6 +6804,7 @@ function normalizeAppSettings(settings?: Partial<AppSettings>): AppSettings {
     showIntroOnLaunch: Boolean(mergedSettings.showIntroOnLaunch),
     motionLevel,
     lifeMapMilestonesEnabled: Boolean(mergedSettings.lifeMapMilestonesEnabled),
+    lifeMapRangeEnabled: Boolean(mergedSettings.lifeMapRangeEnabled),
     diaryPatterns: Array.isArray(diaryPatterns) && diaryPatterns.length > 0
       ? diaryPatterns
       : DEFAULT_DIARY_PATTERNS
@@ -7864,6 +7923,27 @@ function buildLifeMapMilestones(birthDate?: string | null): LifeMapMilestone[] {
   return milestones.sort((left, right) => left.date.localeCompare(right.date));
 }
 
+function buildLifeMapRange(birthDate?: string | null): LifeMapRange | null {
+  if (!birthDate || !isFullDate(birthDate)) return null;
+
+  const birth = parseLocalDate(birthDate);
+  if (!birth) return null;
+
+  const today = new Date();
+  const hundred = new Date(birth.getFullYear() + 100, birth.getMonth(), birth.getDate());
+  const totalMs = hundred.getTime() - birth.getTime();
+  const elapsedMs = today.getTime() - birth.getTime();
+  const progress = totalMs > 0 ? Math.min(1, Math.max(0, elapsedMs / totalMs)) : 0;
+
+  return {
+    birthDate: toDateInputValue(birth),
+    todayDate: toDateInputValue(today),
+    hundredDate: toDateInputValue(hundred),
+    nowPosition: getLifeRangeDatePosition({ birth, hundred }, today),
+    progressPercent: Math.round(progress * 100)
+  };
+}
+
 function parseLocalDate(value: string) {
   if (!isFullDate(value)) return null;
   const [year, month, day] = value.split("-").map(Number);
@@ -7874,6 +7954,45 @@ function parseLocalDate(value: string) {
 function getLifeMapMilestoneLift(index: number) {
   const lifts = [52, 68, 44, 82, 58, 74];
   return lifts[index % lifts.length];
+}
+
+function getLifeMapPointPosition(point: TimelinePoint, range: LifeMapRange | null) {
+  if (!range || point.isUnknown) return point.position;
+
+  if (point.isBirth) return 4;
+
+  const year = Number(point.id);
+  if (!Number.isFinite(year)) return point.position;
+
+  const birthYear = Number(range.birthDate.slice(0, 4));
+  const todayYear = Number(range.todayDate.slice(0, 4));
+  if (year <= birthYear) return 4;
+  if (year >= todayYear) return range.nowPosition;
+
+  return getLifeMapRangePosition(range, `${year}-07-01`);
+}
+
+function getLifeMapDatePosition(points: TimelinePoint[], date: string, range: LifeMapRange | null) {
+  if (range) return getLifeMapRangePosition(range, date);
+  return getLifeMapEventPosition(points, date);
+}
+
+function getLifeMapRangePosition(range: LifeMapRange, date: string) {
+  const parsedDate = parseLocalDate(date);
+  if (!parsedDate) return null;
+
+  const birth = parseLocalDate(range.birthDate);
+  const hundred = parseLocalDate(range.hundredDate);
+  if (!birth || !hundred) return null;
+
+  return getLifeRangeDatePosition({ birth, hundred }, parsedDate);
+}
+
+function getLifeRangeDatePosition(range: { birth: Date; hundred: Date }, date: Date) {
+  const totalMs = range.hundred.getTime() - range.birth.getTime();
+  const elapsedMs = date.getTime() - range.birth.getTime();
+  const progress = totalMs > 0 ? Math.min(1, Math.max(0, elapsedMs / totalMs)) : 0;
+  return 4 + progress * 92;
 }
 
 function getLifeMapStarTop(index: number, point: TimelinePoint) {
