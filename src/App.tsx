@@ -2585,8 +2585,8 @@ function App() {
         ) : (
           <>
             <div className="timeline-meta">
-              <button type="button" onClick={goBack} disabled={mode === "year"}>
-                뒤로
+              <button type="button" className="timeline-back-button" onClick={goBack} disabled={mode === "year"} aria-label="뒤로" title="뒤로">
+                ←
               </button>
               <span>{renderModeLabel(mode, selectedYear, selectedMonth)}</span>
               <div className="life-view-switch" aria-label="생애 보기 모드">
@@ -4096,7 +4096,7 @@ function SettingsPanel({
                   <b>네이버 캘린더</b>
                   <small>.ics 일정 백업 파일을 날짜별 일정 기록으로 추가합니다.</small>
                   <span>ICS</span>
-                  <FormatFreshnessSummary entry={importFreshness.find((entry) => entry.id === "calendar") ?? null} />
+                  <FormatFreshnessInfo entry={importFreshness.find((entry) => entry.id === "calendar") ?? null} />
                 </div>
                 <div className="supported-format-actions">
                   <button type="button" onClick={onImportCalendarIcs}>파일 추가</button>
@@ -4112,7 +4112,7 @@ function SettingsPanel({
                       <b>{format.title}</b>
                       <small>{format.description}</small>
                       <span>{format.extensions.map((extension) => extension.toUpperCase()).join(" · ")}</span>
-                      <FormatFreshnessSummary entry={freshness} />
+                      <FormatFreshnessInfo entry={freshness} />
                     </div>
                     <div className="supported-format-actions">
                       <button type="button" onClick={() => onImportSupportedFiles(format)}>파일 추가</button>
@@ -4250,6 +4250,28 @@ function ImportGuideModal({ guide, onClose }: { guide: ImportGuide; onClose: () 
       </aside>
     </div>,
     document.body
+  );
+}
+
+function FormatFreshnessInfo({ entry }: { entry: ImportFreshnessItem | null }) {
+  if (!entry) {
+    return <em className="format-freshness-summary">최신화 정보 없음</em>;
+  }
+
+  if (entry.count === 0) {
+    return <em className="format-freshness-summary">아직 기록 없음</em>;
+  }
+
+  const range = entry.oldest && entry.latest ? `${entry.oldest} ~ ${entry.latest}` : "날짜 미확인";
+  const importLabel = entry.lastImportedAt ? formatDateTime(entry.lastImportedAt) : "-";
+
+  return (
+    <em className="format-freshness-summary">
+      <span>최근 추가한 날짜: {importLabel}</span>
+      <span>기록: {range}</span>
+      <b>총 {entry.count.toLocaleString()}개</b>
+      {entry.unknownCount > 0 ? <small>미확인 {entry.unknownCount.toLocaleString()}개 포함</small> : null}
+    </em>
   );
 }
 
@@ -4770,6 +4792,19 @@ function DayDetail({
     setLastSelectedSourcePath((currentPath) => (currentPath && availableSourcePaths.has(currentPath) ? currentPath : null));
   }, [displayItems]);
 
+  useEffect(() => {
+    if (!isEventFormOpen) return;
+
+    function closeOnEscape(event: globalThis.KeyboardEvent) {
+      if (event.key === "Escape") {
+        setIsEventFormOpen(false);
+      }
+    }
+
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [isEventFormOpen]);
+
   function toggleSelectedItem(item: ArchiveItem) {
     setSelectedSourcePaths((currentPaths) =>
       currentPaths.includes(item.source_path)
@@ -5004,8 +5039,8 @@ function DayDetail({
 
   return (
     <section className="day-detail">
-      <button type="button" className="day-detail-back" onClick={onBack}>
-        뒤로
+      <button type="button" className="day-detail-back" onClick={onBack} aria-label="뒤로" title="뒤로">
+        ←
       </button>
 
       <div className="day-detail-header">
@@ -5248,6 +5283,50 @@ function DayDetail({
             </div>
           ) : null}
         </section>
+      ) : null}
+
+      {isEventFormOpen && !point.isUnknown && isFullDate(point.id) ? (
+        <div className="day-event-modal-backdrop" onPointerDown={() => setIsEventFormOpen(false)}>
+          <form className="day-event-modal" onSubmit={submitLifeEvent} onPointerDown={(event) => event.stopPropagation()}>
+            <div className="day-event-modal-head">
+              <div>
+                <p className="kicker">BOOKMARK</p>
+                <strong>이 날의 중요한 순간</strong>
+                <span>{point.id}</span>
+              </div>
+              <button type="button" onClick={() => setIsEventFormOpen(false)} aria-label="닫기">
+                ×
+              </button>
+            </div>
+            <label>
+              제목
+              <input
+                autoFocus
+                value={eventTitle}
+                onChange={(inputEvent) => setEventTitle(inputEvent.target.value)}
+                placeholder="예: 하은이 만난 날"
+              />
+            </label>
+            <label>
+              메모
+              <input
+                value={eventDescription}
+                onChange={(inputEvent) => setEventDescription(inputEvent.target.value)}
+                placeholder="짧게 남겨둘 말"
+              />
+            </label>
+            <label>
+              유형
+              <BookmarkCategorySelect categories={eventCategories} value={eventCategoryId} onChange={setEventCategoryId} />
+            </label>
+            <div className="day-event-modal-actions">
+              <button type="button" className="ghost-button" onClick={() => setIsEventFormOpen(false)}>
+                취소
+              </button>
+              <button type="submit">추가</button>
+            </div>
+          </form>
+        </div>
       ) : null}
 
       {isDiaryDetailOpen && (activeKind === "all" || activeKind === "diary") && inlineDiaryEntries.length > 0 ? (

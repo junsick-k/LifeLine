@@ -1181,6 +1181,13 @@ h2 {
   white-space: nowrap;
 }
 
+.format-freshness-summary span {
+  color: rgba(239, 247, 232, 0.5);
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 1.42;
+}
+
 .format-freshness-summary small {
   color: rgba(239, 247, 232, 0.44);
   font-size: 0.72rem;
@@ -2056,6 +2063,22 @@ h2 {
   z-index: 13;
   border-radius: 999px;
   padding: 10px 16px;
+  transition:
+    color 180ms ease,
+    background 180ms ease,
+    border-color 180ms ease,
+    box-shadow 180ms ease,
+    transform 180ms ease;
+}
+
+.timeline-meta .timeline-back-button {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  padding: 0;
+  font-size: 1.18rem;
+  line-height: 1;
 }
 
 .timeline-meta .view-toggle {
@@ -2069,6 +2092,7 @@ h2 {
 }
 
 .life-view-switch {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -2087,6 +2111,11 @@ h2 {
   background: transparent;
   font-size: 0.78rem;
   font-weight: 950;
+  transition:
+    color 220ms ease,
+    background 220ms ease,
+    box-shadow 220ms ease,
+    transform 220ms ease;
 }
 
 .timeline-meta .life-view-switch button[data-active="true"] {
@@ -2095,6 +2124,11 @@ h2 {
   box-shadow:
     0 0 0 1px rgba(255, 225, 163, 0.22),
     0 0 26px rgba(228, 179, 99, 0.28);
+}
+
+.timeline-meta .life-view-switch button:not([data-active="true"]):hover {
+  color: rgba(248, 232, 198, 0.84);
+  background: rgba(228, 179, 99, 0.08);
 }
 
 .timeline-meta button:disabled {
@@ -2116,19 +2150,20 @@ h2 {
 .timeline-era-note {
   position: absolute;
   z-index: 11;
-  top: 188px;
+  top: calc(50% + clamp(105px, 18vh, 168px));
   left: 50%;
-  display: inline-flex;
+  display: inline-grid;
   align-items: center;
   max-width: min(720px, calc(100vw - 48px));
-  gap: 10px;
-  border: 1px solid rgba(228, 179, 99, 0.1);
+  gap: 4px;
+  border: 1px solid rgba(228, 179, 99, 0.08);
   border-radius: 999px;
-  padding: 7px 12px;
-  color: rgba(239, 247, 232, 0.52);
-  background: rgba(5, 10, 7, 0.24);
-  box-shadow: 0 0 42px rgba(228, 179, 99, 0.04);
+  padding: 9px 16px;
+  color: rgba(239, 247, 232, 0.58);
+  background: rgba(5, 10, 7, 0.18);
+  box-shadow: 0 0 42px rgba(228, 179, 99, 0.035);
   pointer-events: none;
+  text-align: center;
   transform: translateX(-50%);
   backdrop-filter: blur(12px);
 }
@@ -2136,7 +2171,7 @@ h2 {
 .timeline-era-note strong {
   flex: 0 0 auto;
   color: rgba(248, 232, 198, 0.88);
-  font-size: 0.82rem;
+  font-size: 0.95rem;
   font-weight: 950;
   white-space: nowrap;
 }
@@ -2144,7 +2179,7 @@ h2 {
 .timeline-era-note span {
   min-width: 0;
   overflow: hidden;
-  font-size: 0.78rem;
+  font-size: 0.86rem;
   font-weight: 850;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -5189,15 +5224,21 @@ h2 {
   position: sticky;
   top: 0;
   z-index: 12;
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
   align-self: flex-end;
   margin: 0 0 -44px auto;
   border: 1px solid rgba(228, 179, 99, 0.22);
   border-radius: 999px;
-  padding: 10px 16px;
+  padding: 0;
   color: #071009;
   background: #e4b363;
   box-shadow: 0 12px 34px rgba(0, 0, 0, 0.22);
+  font-size: 1.18rem;
   font-weight: 950;
+  line-height: 1;
 }
 
 .day-detail-header {
@@ -5711,6 +5752,109 @@ h2 {
   display: grid;
   grid-template-columns: minmax(160px, 1fr) minmax(160px, 1fr) minmax(120px, 0.7fr) auto;
   gap: 8px;
+}
+
+.life-event-panel > .life-event-form {
+  display: none;
+}
+
+.day-event-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 920;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.48);
+  backdrop-filter: blur(10px);
+}
+
+.day-event-modal {
+  display: grid;
+  width: min(460px, calc(100vw - 44px));
+  gap: 12px;
+  border: 1px solid rgba(228, 179, 99, 0.18);
+  border-radius: 28px;
+  padding: 18px;
+  background:
+    radial-gradient(circle at 12% 0%, rgba(228, 179, 99, 0.15), transparent 18rem),
+    rgba(6, 11, 8, 0.92);
+  box-shadow:
+    0 36px 120px rgba(0, 0, 0, 0.5),
+    0 0 70px rgba(228, 179, 99, 0.08);
+  animation: chatPanelIn 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.day-event-modal-head {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.day-event-modal-head strong {
+  display: block;
+  margin-top: 4px;
+  color: #f8e8c6;
+  font-size: 1.18rem;
+}
+
+.day-event-modal-head span {
+  color: rgba(239, 247, 232, 0.48);
+  font-size: 0.78rem;
+  font-weight: 850;
+}
+
+.day-event-modal-head > button {
+  border: 1px solid rgba(228, 179, 99, 0.14);
+  border-radius: 999px;
+  width: 34px;
+  height: 34px;
+  color: #f8e8c6;
+  background: rgba(255, 255, 255, 0.055);
+  font-weight: 950;
+}
+
+.day-event-modal label {
+  display: grid;
+  gap: 6px;
+  color: rgba(239, 247, 232, 0.62);
+  font-size: 0.8rem;
+  font-weight: 900;
+}
+
+.day-event-modal input {
+  border: 1px solid rgba(228, 179, 99, 0.12);
+  border-radius: 16px;
+  padding: 12px 13px;
+  color: #f7ffe9;
+  background: rgba(255, 255, 255, 0.055);
+  outline: none;
+}
+
+.day-event-modal input:focus {
+  border-color: rgba(228, 179, 99, 0.38);
+}
+
+.day-event-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.day-event-modal-actions button {
+  border: 1px solid rgba(228, 179, 99, 0.18);
+  border-radius: 999px;
+  padding: 10px 14px;
+  color: #071009;
+  background: #e4b363;
+  font-weight: 950;
+}
+
+.day-event-modal-actions .ghost-button {
+  color: #f8e8c6;
+  background: rgba(228, 179, 99, 0.08);
 }
 
 .life-event-edit-form {
@@ -7188,7 +7332,7 @@ h2 {
   }
 
   .timeline-era-note {
-    top: 242px;
+    top: calc(50% + clamp(118px, 19vh, 176px));
   }
 }
 
@@ -7260,7 +7404,7 @@ h2 {
   }
 
   .timeline-era-note {
-    top: 405px;
+    top: 660px;
     max-width: calc(100vw - 36px);
   }
 
