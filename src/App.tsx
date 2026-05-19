@@ -457,6 +457,37 @@ const DEFAULT_BOOKMARK_CATEGORY_ID = "other";
 const TIMELINE_TRAVEL_POINTS_PER_PAGE = 10;
 const TIMELINE_TRAVEL_SAFE_START = 20;
 const TIMELINE_TRAVEL_SAFE_END = 80;
+
+function getTimelineEraNote(page: number) {
+  if (page <= 0) {
+    return {
+      title: "유년기",
+      body: "0세부터 10세까지 · 처음의 기억들이 조용히 남아 있는 시간"
+    };
+  }
+
+  const decade = page * 10;
+  if (decade >= 60) {
+    return {
+      title: "60대 이후",
+      body: "시간의 무게가 부드럽게 쌓이는 시기"
+    };
+  }
+
+  const eraBodies: Record<number, string> = {
+    10: "많은 것이 처음이었던 시간",
+    20: "삶이 빠르게 넓어지던 시간",
+    30: "선택들이 조금씩 모양을 갖추는 시간",
+    40: "지나온 시간의 결이 깊어지는 시기",
+    50: "오래 남은 것들이 더 선명해지는 시기"
+  };
+
+  return {
+    title: `${decade}대`,
+    body: eraBodies[decade] ?? "시간의 결이 이어지는 시기"
+  };
+}
+
 const DEFAULT_BOOKMARK_CATEGORIES: BookmarkCategory[] = [
   {
     id: "meeting",
@@ -1191,6 +1222,7 @@ function App() {
   const maxYearTimelineTravelPage = yearTimelineTravelPageCount - 1;
   const isLifeMapMode = lifeViewMode === "map" && mode === "year" && timelineView === "line";
   const shouldShowPresentLabel = !isExpandedYearTimeline || timelineTravelPage >= maxTimelineTravelPage;
+  const timelineEraNote = useMemo(() => getTimelineEraNote(timelineTravelPage), [timelineTravelPage]);
 
   function restoreTimelineTravelPage() {
     setTimelineTravelPage(Math.min(timelineReturnPageRef.current, maxYearTimelineTravelPage));
@@ -2596,6 +2628,13 @@ function App() {
               ) : null}
               <small>{archiveRange}</small>
             </div>
+
+            {isExpandedYearTimeline && lifeViewMode === "travel" ? (
+              <div className="timeline-era-note" aria-live="polite">
+                <strong>{timelineEraNote.title}</strong>
+                <span>{timelineEraNote.body}</span>
+              </div>
+            ) : null}
 
             {isExpandedYearTimeline && lifeViewMode === "travel" ? (
               <div className="timeline-travel-controls" aria-label="시간선 이동">

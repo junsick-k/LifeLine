@@ -360,9 +360,9 @@ button {
   left: 34px;
   right: 34px;
   display: grid;
-  grid-template-columns: minmax(250px, 1fr) minmax(240px, 340px) auto auto;
+  grid-template-columns: minmax(220px, 1fr) minmax(180px, 320px) minmax(132px, 178px) 44px;
   align-items: start;
-  gap: 14px;
+  gap: 10px;
   pointer-events: none;
 }
 
@@ -414,14 +414,17 @@ h2 {
   position: relative;
   grid-column: 3;
   justify-self: end;
-  width: min(178px, 18vw);
+  width: 100%;
+  min-width: 132px;
 }
 
 .quick-search {
   position: relative;
   grid-column: 2;
   justify-self: center;
-  width: min(340px, 30vw);
+  width: 100%;
+  max-width: 320px;
+  min-width: 0;
 }
 
 .quick-search-icon {
@@ -646,6 +649,7 @@ h2 {
 .settings-toggle {
   display: grid;
   grid-column: 4;
+  align-self: start;
   justify-self: end;
   width: 44px;
   height: 44px;
@@ -2105,6 +2109,43 @@ h2 {
 .timeline-meta small {
   margin-left: auto;
   color: rgba(239, 247, 232, 0.44);
+}
+
+.timeline-era-note {
+  position: absolute;
+  z-index: 11;
+  top: 188px;
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  max-width: min(720px, calc(100vw - 48px));
+  gap: 10px;
+  border: 1px solid rgba(228, 179, 99, 0.1);
+  border-radius: 999px;
+  padding: 7px 12px;
+  color: rgba(239, 247, 232, 0.52);
+  background: rgba(5, 10, 7, 0.24);
+  box-shadow: 0 0 42px rgba(228, 179, 99, 0.04);
+  pointer-events: none;
+  transform: translateX(-50%);
+  backdrop-filter: blur(12px);
+}
+
+.timeline-era-note strong {
+  flex: 0 0 auto;
+  color: rgba(248, 232, 198, 0.88);
+  font-size: 0.82rem;
+  font-weight: 950;
+  white-space: nowrap;
+}
+
+.timeline-era-note span {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 0.78rem;
+  font-weight: 850;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .timeline-travel-controls {
@@ -3887,8 +3928,9 @@ h2 {
   display: flex;
   flex-direction: column;
   align-items: center;
-  width: 190px;
+  width: 148px;
   color: #fff2d4;
+  pointer-events: none;
   transform: translate(-50%, var(--branch-y));
   animation: eventBranchRise 720ms calc(1080ms + var(--event-index, 0) * 60ms) cubic-bezier(0.16, 1, 0.3, 1) both;
   transition:
@@ -3913,7 +3955,7 @@ h2 {
 .event-branch i {
   position: relative;
   width: 1px;
-  height: 170px;
+  height: 142px;
   border-radius: 999px;
   background: linear-gradient(
     180deg,
@@ -3948,7 +3990,7 @@ h2 {
   display: flex;
   flex-direction: column;
   align-items: center;
-  max-width: 150px;
+  max-width: 126px;
   border: 0;
   padding: 0;
   color: inherit;
@@ -4010,15 +4052,15 @@ h2 {
 }
 
 .event-branch[data-index="1"] i {
-  height: 196px;
+  height: 158px;
 }
 
 .event-branch[data-index="2"] i {
-  height: 218px;
+  height: 176px;
 }
 
 .event-branch strong {
-  max-width: 150px;
+  max-width: 126px;
   overflow: hidden;
   margin-top: 14px;
   color: color-mix(in srgb, var(--event-color, #5db7ff) 40%, #f8e8c6);
@@ -5890,7 +5932,7 @@ h2 {
 }
 
 .file-control-bar {
-  display: flex;
+  display: none;
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
@@ -7115,6 +7157,31 @@ h2 {
   transition-duration: 80ms !important;
 }
 
+@media (max-width: 1180px) {
+  .topbar {
+    grid-template-columns: minmax(210px, 1fr) minmax(160px, 280px) minmax(126px, 158px) 44px;
+    gap: 8px;
+  }
+
+  h1 {
+    max-width: 340px;
+  }
+
+  .topbar-subtitle {
+    max-width: 340px;
+  }
+
+  .timeline-meta {
+    top: 154px;
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+
+  .timeline-era-note {
+    top: 218px;
+  }
+}
+
 @media (max-width: 820px) {
   body {
     overflow: auto;
@@ -7178,6 +7245,11 @@ h2 {
     top: 330px;
     width: calc(100vw - 48px);
     flex-wrap: wrap;
+  }
+
+  .timeline-era-note {
+    top: 405px;
+    max-width: calc(100vw - 36px);
   }
 
   .life-view-switch {
