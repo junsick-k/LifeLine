@@ -2188,7 +2188,7 @@ h2 {
 .timeline-era-note {
   position: absolute;
   z-index: 11;
-  top: calc(50% + clamp(105px, 18vh, 168px));
+  top: calc(50% + clamp(205px, 32vh, 300px));
   left: 50%;
   display: inline-grid;
   align-items: center;
@@ -7377,7 +7377,7 @@ h2 {
   }
 
   .timeline-era-note {
-    top: calc(50% + clamp(118px, 19vh, 176px));
+    top: calc(50% + clamp(210px, 34vh, 310px));
   }
 }
 
@@ -7455,7 +7455,7 @@ h2 {
   }
 
   .timeline-era-note {
-    top: 660px;
+    top: 760px;
     max-width: calc(100vw - 36px);
   }
 
