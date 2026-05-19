@@ -1197,13 +1197,6 @@ function App() {
     return [];
   }, [datedItems, lifeEvents, mode, profile?.birthDate, selectedMonth, selectedYear, yearPoints]);
 
-  const archiveRange = useMemo(() => {
-    if (datedItems.length === 0) return "아직 날짜가 있는 기록이 없습니다.";
-
-    const dates = datedItems.map((item) => item.date).sort();
-    return `${dates[0]} ~ ${dates[dates.length - 1]}`;
-  }, [datedItems]);
-
   const duplicateGroups = useMemo(() => getDuplicateGroups(items), [items]);
   const todayMemories = useMemo(() => getTodayMemories(items), [items]);
   const lifeStats = useMemo(() => buildLifeStats(items, lifeEvents, profile), [items, lifeEvents, profile]);
@@ -2411,40 +2404,47 @@ function App() {
           ) : null}
         </div>
 
-        {shouldShowQuickSearch ? (
-          <QuickSearchBox
-            query={quickSearchQuery}
-            groups={quickSearchGroups}
-            isFocused={isQuickSearchFocused}
-            isLoading={isQuickSearchLoading}
-            onChange={setQuickSearchQuery}
-            onFocus={() => setIsQuickSearchFocused(true)}
-            onClose={() => setIsQuickSearchFocused(false)}
-            onClear={() => {
-              setQuickSearchQuery("");
-              setQuickSearchHits([]);
-              setQuickSearchEventHits([]);
-              setIsQuickSearchLoading(false);
-            }}
-            onOpenDate={(date) => {
-              const dayItems = items.filter((item) => item.date === date);
-              setIsQuickSearchFocused(false);
-              setBackDestination(null);
-              setTransitionDirection("forward");
-              setDrillTransition(null);
-              setTimelineView("line");
-              setLifeViewMode("travel");
-              if (isFullDate(date)) {
-                const [year, month] = date.split("-");
-                setSelectedYear(year);
-                setSelectedMonth(month);
-                setMode("day");
-                setSelectedPoint(buildDatePoint(date, dayItems, profile?.birthDate));
-              }
-              playAppSound(SOUND_PATHS.timelineSelect, 0.36);
-            }}
-          />
-        ) : null}
+        <div className="topbar-search-row">
+          {shouldShowQuickSearch ? (
+            <QuickSearchBox
+              query={quickSearchQuery}
+              groups={quickSearchGroups}
+              isFocused={isQuickSearchFocused}
+              isLoading={isQuickSearchLoading}
+              onChange={setQuickSearchQuery}
+              onFocus={() => setIsQuickSearchFocused(true)}
+              onClose={() => setIsQuickSearchFocused(false)}
+              onClear={() => {
+                setQuickSearchQuery("");
+                setQuickSearchHits([]);
+                setQuickSearchEventHits([]);
+                setIsQuickSearchLoading(false);
+              }}
+              onOpenDate={(date) => {
+                const dayItems = items.filter((item) => item.date === date);
+                setIsQuickSearchFocused(false);
+                setBackDestination(null);
+                setTransitionDirection("forward");
+                setDrillTransition(null);
+                setTimelineView("line");
+                setLifeViewMode("travel");
+                if (isFullDate(date)) {
+                  const [year, month] = date.split("-");
+                  setSelectedYear(year);
+                  setSelectedMonth(month);
+                  setMode("day");
+                  setSelectedPoint(buildDatePoint(date, dayItems, profile?.birthDate));
+                }
+                playAppSound(SOUND_PATHS.timelineSelect, 0.36);
+              }}
+            />
+          ) : null}
+          {mode !== "year" && !selectedPoint ? (
+            <button type="button" className="topbar-back-button" onClick={goBack} aria-label="뒤로" title="뒤로">
+              ←
+            </button>
+          ) : null}
+        </div>
 
         <button type="button" className="settings-toggle" onClick={() => setIsSettingsOpen(true)} aria-label="설정 열기">
           ⚙
@@ -2585,9 +2585,6 @@ function App() {
         ) : (
           <>
             <div className="timeline-meta">
-              <button type="button" className="timeline-back-button" onClick={goBack} disabled={mode === "year"} aria-label="뒤로" title="뒤로">
-                ←
-              </button>
               <span>{renderModeLabel(mode, selectedYear, selectedMonth)}</span>
               <div className="life-view-switch" aria-label="생애 보기 모드">
                 <button
@@ -2635,7 +2632,6 @@ function App() {
                   {timelineView === "line" ? "달력형식으로 보기" : "시간선으로 보기"}
                 </button>
               ) : null}
-              <small>{archiveRange}</small>
             </div>
 
             {shouldShowTimelineEraNote ? (
