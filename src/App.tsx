@@ -186,7 +186,7 @@ type DirectImportRecord = {
   id: string;
   addedAt: string;
   title: string;
-  sourceType: "direct_add" | "calendar_ics";
+  sourceType: "direct_add" | "calendar_ics" | "folder_scan";
   formatId: string;
   mode: "file" | "directory" | "calendar";
   sourcePaths: string[];
@@ -1596,16 +1596,38 @@ function App() {
       const scannedItems = result.items;
 
       const pendingDiaryCount = getPendingDiarySources(scannedItems).length;
+      const previousPaths = new Set(items.map((item) => item.path));
       const baseItems = isRescan
         ? items.filter((item) => !isPathInsideFolder(item.source_path || item.path, normalizedPath))
         : items;
       const nextItems = mergeArchiveItems(baseItems, scannedItems);
       const addedCount = Math.max(0, nextItems.length - baseItems.length);
+      const importedItems = nextItems.filter(
+        (item) =>
+          !previousPaths.has(item.path) &&
+          scannedItems.some((scannedItem) => scannedItem.path === item.path)
+      );
       const nextFolders = isRescan ? scannedFolders : [...scannedFolders, normalizedPath];
       const totalDatedCount = nextItems.filter((item) => item.date !== "unknown").length;
 
       setItems(nextItems);
       setScanLog((currentLog) => [...result.log, ...currentLog].slice(0, 500));
+      if (importedItems.length > 0) {
+        setDirectImports((currentImports) => [
+          createDirectImportRecord({
+            title: "경로 스캔",
+            formatId: "folder-scan",
+            sourceType: "folder_scan",
+            mode: "directory",
+            sourcePaths: [normalizedPath],
+            items: importedItems,
+            addedCount: importedItems.length,
+            skippedCount: Math.max(0, scannedItems.length - importedItems.length),
+            errorCount: result.log.filter((entry) => entry.status === "failed").length
+          }),
+          ...currentImports
+        ].slice(0, 80));
+      }
       setScannedFolders(nextFolders);
       setTransitionDirection("forward");
       setDrillTransition(null);
@@ -6900,7 +6922,10 @@ function buildImportFreshness(items: ArchiveItem[], directImports: DirectImportR
       id: "direct",
       label: "직접 추가한 파일",
       format: null,
-      match: (item) => directImports.some((record) => record.itemPaths.includes(item.path) || record.sourcePaths.includes(item.source_path))
+      match: (item) =>
+        directImports
+          .filter((record) => record.sourceType === "direct_add")
+          .some((record) => doesImportRecordCoverItem(record, item))
     },
     { id: "unknown", label: "미확인 파일", format: "unknown", match: (item) => item.kind === "unknown" }
   ];
@@ -6908,10 +6933,13 @@ function buildImportFreshness(items: ArchiveItem[], directImports: DirectImportR
   return definitions.map((definition) => {
     const matchedItems = items.filter(definition.match);
     const datedItems = matchedItems.filter((item) => isFullDate(item.date)).sort((left, right) => left.date.localeCompare(right.date));
-    const relatedImports = directImports
+    const importRecords = definition.id === "direct"
+      ? directImports.filter((record) => record.sourceType === "direct_add")
+      : directImports;
+    const relatedImports = importRecords
       .filter((record) => {
         if (record.formatId === definition.id) return true;
-        return matchedItems.some((item) => record.itemPaths.includes(item.path) || record.sourcePaths.includes(item.source_path));
+        return matchedItems.some((item) => doesImportRecordCoverItem(record, item));
       })
       .sort((left, right) => right.addedAt.localeCompare(left.addedAt));
 
@@ -6932,6 +6960,20 @@ function buildImportFreshness(items: ArchiveItem[], directImports: DirectImportR
 
 function getSupportedFormatById(id: string) {
   return SUPPORTED_FILE_FORMATS.find((format) => format.id === id) ?? null;
+}
+
+function doesImportRecordCoverItem(record: DirectImportRecord, item: ArchiveItem) {
+  if (record.itemPaths.includes(item.path) || record.sourcePaths.includes(item.source_path)) {
+    return true;
+  }
+
+  const itemSource = item.source_path || item.path;
+  return record.sourcePaths.some((sourcePath) => {
+    if (!sourcePath) return false;
+    return record.mode === "directory"
+      ? isPathInsideFolder(itemSource, sourcePath)
+      : normalizeArchivePath(sourcePath) === normalizeArchivePath(itemSource);
+  });
 }
 
 function getLatestSourcePath(items: ArchiveItem[]) {
@@ -7626,7 +7668,7 @@ function normalizeDirectImports(records: DirectImportRecord[]): DirectImportReco
         id: record.id,
         addedAt: record.addedAt,
         title: record.title || "직접 추가한 기록",
-        sourceType: record.sourceType === "calendar_ics" ? "calendar_ics" as const : "direct_add" as const,
+        sourceType: normalizeDirectImportSourceType(record.sourceType),
         formatId: record.formatId || "unknown",
         mode,
         sourcePaths: [...new Set(record.sourcePaths.filter(Boolean))],
@@ -7637,6 +7679,11 @@ function normalizeDirectImports(records: DirectImportRecord[]): DirectImportReco
         errorCount: Math.max(0, Number(record.errorCount) || 0)
       };
     });
+}
+
+function normalizeDirectImportSourceType(sourceType: DirectImportRecord["sourceType"]): DirectImportRecord["sourceType"] {
+  if (sourceType === "calendar_ics" || sourceType === "folder_scan") return sourceType;
+  return "direct_add";
 }
 
 function createDirectImportRecord({
