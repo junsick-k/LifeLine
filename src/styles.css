@@ -360,9 +360,9 @@ button {
   left: 34px;
   right: 34px;
   display: grid;
-  grid-template-columns: minmax(220px, 1fr) minmax(180px, 320px) minmax(132px, 178px) 44px;
+  grid-template-columns: minmax(250px, 1fr) minmax(220px, 320px) 230px;
   align-items: start;
-  gap: 10px;
+  gap: 14px;
   pointer-events: none;
 }
 
@@ -414,8 +414,8 @@ h2 {
   position: relative;
   grid-column: 3;
   justify-self: end;
-  width: 100%;
-  min-width: 132px;
+  width: 178px;
+  margin-right: 52px;
 }
 
 .quick-search {
@@ -648,7 +648,9 @@ h2 {
 
 .settings-toggle {
   display: grid;
-  grid-column: 4;
+  position: absolute;
+  top: 0;
+  right: 0;
   align-self: start;
   justify-self: end;
   width: 44px;
@@ -7159,8 +7161,8 @@ h2 {
 
 @media (max-width: 1180px) {
   .topbar {
-    grid-template-columns: minmax(210px, 1fr) minmax(160px, 280px) minmax(126px, 158px) 44px;
-    gap: 8px;
+    grid-template-columns: minmax(220px, 1fr) 230px;
+    gap: 12px;
   }
 
   h1 {
@@ -7171,14 +7173,22 @@ h2 {
     max-width: 340px;
   }
 
+  .quick-search {
+    display: none;
+  }
+
+  .path-control {
+    grid-column: 2;
+  }
+
   .timeline-meta {
-    top: 154px;
+    top: 170px;
     flex-wrap: wrap;
     row-gap: 8px;
   }
 
   .timeline-era-note {
-    top: 218px;
+    top: 242px;
   }
 }
 
@@ -7210,6 +7220,7 @@ h2 {
   .path-control {
     grid-column: auto;
     width: 100%;
+    margin-right: 0;
     justify-self: stretch;
   }
 
@@ -7220,6 +7231,7 @@ h2 {
   }
 
   .settings-toggle {
+    position: static;
     grid-column: auto;
   }
 

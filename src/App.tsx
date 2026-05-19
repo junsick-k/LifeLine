@@ -1223,6 +1223,15 @@ function App() {
   const isLifeMapMode = lifeViewMode === "map" && mode === "year" && timelineView === "line";
   const shouldShowPresentLabel = !isExpandedYearTimeline || timelineTravelPage >= maxTimelineTravelPage;
   const timelineEraNote = useMemo(() => getTimelineEraNote(timelineTravelPage), [timelineTravelPage]);
+  const shouldShowTimelineEraNote =
+    isExpandedYearTimeline &&
+    lifeViewMode === "travel" &&
+    !isFilterOpen &&
+    !isEventPanelOpen &&
+    !isSettingsOpen &&
+    !isTodayMemoriesOpen &&
+    !isStatsOpen &&
+    !isUnknownFilesOpen;
 
   function restoreTimelineTravelPage() {
     setTimelineTravelPage(Math.min(timelineReturnPageRef.current, maxYearTimelineTravelPage));
@@ -2629,7 +2638,7 @@ function App() {
               <small>{archiveRange}</small>
             </div>
 
-            {isExpandedYearTimeline && lifeViewMode === "travel" ? (
+            {shouldShowTimelineEraNote ? (
               <div className="timeline-era-note" aria-live="polite">
                 <strong>{timelineEraNote.title}</strong>
                 <span>{timelineEraNote.body}</span>
@@ -2980,13 +2989,30 @@ function TimelineEventMarkers({
   const markers = buildEventMarkers(events, points, mode, selectedYear);
   if (markers.length === 0) return null;
 
+  const visiblePointPositions = points
+    .map((point, index) => ({
+      point,
+      position: travelPageCount > 1 ? getTimelineTravelPagePosition(index, points.length, travelPage) : point.position
+    }))
+    .filter(({ position }) => isTimelineDisplayPositionVisible(position));
+
   const visibleMarkers = markers
     .map(({ event, position, side, tone }, index) => {
       const displayPosition =
         travelPageCount > 1 ? getTimelineTravelEventPosition(event, position, points, travelPage) : position;
       if (!isTimelineDisplayPositionVisible(displayPosition)) return null;
+      const nearestPoint = visiblePointPositions.reduce<{ point: TimelinePoint; position: number } | null>((nearest, candidate) => {
+        if (!nearest) return candidate;
+        return Math.abs(candidate.position - displayPosition) < Math.abs(nearest.position - displayPosition) ? candidate : nearest;
+      }, null);
+      const displaySide =
+        nearestPoint && Math.abs(nearestPoint.position - displayPosition) < 4.8
+          ? nearestPoint.point.side === "down"
+            ? "up"
+            : "down"
+          : side;
 
-      return { event, position: displayPosition, side, tone, index };
+      return { event, position: displayPosition, side: displaySide, tone, index };
     })
     .filter(
       (marker): marker is {

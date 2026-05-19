@@ -13,9 +13,9 @@
     "windows": [
       {
         "title": "LifeLine",
-        "width": 1280,
-        "height": 820,
-        "minWidth": 980,
+        "width": 1500,
+        "height": 900,
+        "minWidth": 1040,
         "minHeight": 680
       }
     ],
