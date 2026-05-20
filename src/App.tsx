@@ -5088,8 +5088,11 @@ function DayDetail({
               type="button"
               className="day-event-quick-add"
               onClick={() => {
+                setActiveDetailCard(null);
+                setSelectedSourcePaths([]);
+                setLastSelectedSourcePath(null);
+                setIsSelectionMode(false);
                 setIsEventFormOpen(true);
-                scrollToDaySection({ id: "events-add", label: "중요한 순간", countLabel: "", section: "events" });
               }}
             >
               + 중요한 순간
@@ -5177,8 +5180,30 @@ function DayDetail({
             <small>{dayFlowEntries.length > 0 ? `${dayFlowEntries.length.toLocaleString()}개의 흔적` : "흐름을 만들 기록이 없습니다."}</small>
           </button>
         </div>
-        {dayRecordNavCards.length > 0 ? (
+        {dayRecordNavCards.length > 0 || events.length > 0 ? (
           <div className="day-record-nav-grid" aria-label="기록 종류 바로가기">
+            {events.length > 0 ? (
+              <button
+                type="button"
+                key="events"
+                className="day-record-nav-card"
+                data-active={activeDetailCard?.id === "events" ? "true" : "false"}
+                onClick={() =>
+                  scrollToDaySection({
+                    id: "events",
+                    label: "중요한 순간",
+                    countLabel: `${events.length.toLocaleString()}개`,
+                    section: "events"
+                  })
+                }
+              >
+                <span className="record-type-icon" data-icon="other" aria-hidden="true">
+                  ✦
+                </span>
+                <span>중요한 순간</span>
+                <b>{events.length.toLocaleString()}개</b>
+              </button>
+            ) : null}
             {dayRecordNavCards.map((card) => {
               if (card.id === "diary") return null;
               const icon = RECORD_ICON_REGISTRY[card.iconId];
@@ -5203,7 +5228,7 @@ function DayDetail({
         ) : null}
       </section>
 
-      {activeDetailCard ? (
+      {activeDetailCard && !isEventFormOpen ? (
         <div className="day-selected-detail-head">
           <div>
             <span>선택한 기록</span>
@@ -5267,25 +5292,6 @@ function DayDetail({
             <strong>중요한 순간</strong>
             <p>이 날을 북마크하면 월/일 시간선에 조용한 가지처럼 표시됩니다.</p>
           </div>
-          <button type="button" onClick={() => setIsEventFormOpen((isOpen) => !isOpen)}>
-            {isEventFormOpen ? "접기" : "중요한 날로 표시"}
-          </button>
-          {isEventFormOpen ? (
-            <form className="life-event-form" onSubmit={submitLifeEvent}>
-              <input
-                value={eventTitle}
-                onChange={(inputEvent) => setEventTitle(inputEvent.target.value)}
-                placeholder="예: 성인된 날, 첫 프로젝트 완성"
-              />
-              <input
-                value={eventDescription}
-                onChange={(inputEvent) => setEventDescription(inputEvent.target.value)}
-                placeholder="짧은 메모"
-              />
-              <BookmarkCategorySelect categories={eventCategories} value={eventCategoryId} onChange={setEventCategoryId} />
-              <button type="submit">추가</button>
-            </form>
-          ) : null}
           {events.length > 0 ? (
             <div className="life-event-list">
               {events.map((event) => (
@@ -5358,7 +5364,7 @@ function DayDetail({
         </div>
       ) : null}
 
-      {isListDetailOpen ? (
+      {isListDetailOpen && !isEventFormOpen ? (
       <div className="day-toolbar">
         <div className="day-kind-tabs" role="tablist" aria-label="기록 종류">
           {tabs.map((tab) => (
@@ -5400,7 +5406,7 @@ function DayDetail({
       </div>
       ) : null}
 
-      {isListDetailOpen && (isSelectionMode || selectedItems.length > 0) ? (
+      {isListDetailOpen && !isEventFormOpen && (isSelectionMode || selectedItems.length > 0) ? (
         <div className="selection-dock" role="status" aria-live="polite">
           <strong>{selectedItems.length.toLocaleString()}개 선택됨</strong>
           <span>{isSelectionMode ? "그냥 클릭하면 선택, Shift 클릭하면 구간 선택" : "Ctrl/Shift 클릭으로 선택 가능"}</span>
