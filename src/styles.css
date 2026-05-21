@@ -2102,11 +2102,11 @@ h2 {
   border-radius: 999px;
   padding: 10px 16px;
   transition:
-    color 180ms ease,
-    background 180ms ease,
-    border-color 180ms ease,
-    box-shadow 180ms ease,
-    transform 180ms ease;
+    color 240ms cubic-bezier(0.16, 1, 0.3, 1),
+    background 240ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 240ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 240ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 240ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .timeline-meta .timeline-back-button {
@@ -2140,6 +2140,10 @@ h2 {
   background: rgba(5, 10, 7, 0.44);
   box-shadow: inset 0 0 24px rgba(228, 179, 99, 0.04);
   backdrop-filter: blur(16px);
+  transition:
+    border-color 240ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 240ms cubic-bezier(0.16, 1, 0.3, 1),
+    background 240ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .timeline-meta .life-view-switch button {
@@ -2150,10 +2154,10 @@ h2 {
   font-size: 0.78rem;
   font-weight: 950;
   transition:
-    color 220ms ease,
-    background 220ms ease,
-    box-shadow 220ms ease,
-    transform 220ms ease;
+    color 250ms cubic-bezier(0.16, 1, 0.3, 1),
+    background 250ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 250ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 250ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .timeline-meta .life-view-switch button[data-active="true"] {
@@ -2188,7 +2192,7 @@ h2 {
 .timeline-era-note {
   position: absolute;
   z-index: 11;
-  top: calc(50% + clamp(205px, 32vh, 300px));
+  top: calc(50% + clamp(270px, 39vh, 390px));
   left: 50%;
   display: inline-grid;
   align-items: center;
@@ -2196,7 +2200,7 @@ h2 {
   gap: 4px;
   border: 1px solid rgba(228, 179, 99, 0.08);
   border-radius: 999px;
-  padding: 9px 16px;
+  padding: 10px 18px;
   color: rgba(239, 247, 232, 0.58);
   background: rgba(5, 10, 7, 0.18);
   box-shadow: 0 0 42px rgba(228, 179, 99, 0.035);
@@ -2209,7 +2213,7 @@ h2 {
 .timeline-era-note strong {
   flex: 0 0 auto;
   color: rgba(248, 232, 198, 0.88);
-  font-size: 0.95rem;
+  font-size: 1.04rem;
   font-weight: 950;
   white-space: nowrap;
 }
@@ -2217,7 +2221,7 @@ h2 {
 .timeline-era-note span {
   min-width: 0;
   overflow: hidden;
-  font-size: 0.86rem;
+  font-size: 0.92rem;
   font-weight: 850;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -7377,7 +7381,7 @@ h2 {
   }
 
   .timeline-era-note {
-    top: calc(50% + clamp(210px, 34vh, 310px));
+    top: calc(50% + clamp(280px, 40vh, 400px));
   }
 }
 
@@ -7455,7 +7459,7 @@ h2 {
   }
 
   .timeline-era-note {
-    top: 760px;
+    top: 790px;
     max-width: calc(100vw - 36px);
   }
 

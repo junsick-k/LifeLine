@@ -3842,6 +3842,7 @@ function SettingsPanel({
 }) {
   const allTags = getAllTags(recordTags);
   const importFreshness = useMemo(() => buildImportFreshness(items, directImports), [directImports, items]);
+  const directImportFreshness = importFreshness.find((entry) => entry.id === "direct") ?? null;
   const [diaryPatternText, setDiaryPatternText] = useState(settings.diaryPatterns.join("\n"));
   const [activeGuideId, setActiveGuideId] = useState<string | null>(null);
   const activeGuide = activeGuideId ? IMPORT_GUIDES[activeGuideId] : null;
@@ -4119,6 +4120,14 @@ function SettingsPanel({
                 <div className="supported-format-actions">
                   <button type="button" onClick={onImportCalendarIcs}>파일 추가</button>
                   <button type="button" onClick={() => setActiveGuideId("calendar")}>가져오는 법</button>
+                </div>
+              </article>
+              <article>
+                <div>
+                  <b>파일 직접 추가</b>
+                  <small>지원 형식 화면에서 직접 추가한 파일들의 최신화 상태입니다.</small>
+                  <span>DIRECT</span>
+                  <FormatFreshnessInfo entry={directImportFreshness} />
                 </div>
               </article>
               {SUPPORTED_FILE_FORMATS.map((format) => {
@@ -6955,7 +6964,7 @@ function buildImportFreshness(items: ArchiveItem[], directImports: DirectImportR
       count: matchedItems.length,
       oldest: datedItems[0]?.date ?? null,
       latest: datedItems[datedItems.length - 1]?.date ?? null,
-      lastImportedAt: relatedImports[0]?.addedAt ?? null,
+      lastImportedAt: relatedImports[0]?.addedAt ?? getLatestModifiedDateTime(matchedItems),
       lastSource: relatedImports[0]?.sourcePaths[0] ?? getLatestSourcePath(matchedItems),
       recentAddedCount: relatedImports[0]?.addedCount ?? 0,
       unknownCount: matchedItems.filter((item) => item.date === "unknown").length,
@@ -6985,6 +6994,14 @@ function doesImportRecordCoverItem(record: DirectImportRecord, item: ArchiveItem
 function getLatestSourcePath(items: ArchiveItem[]) {
   const sortedItems = [...items].sort((left, right) => right.modified_ms - left.modified_ms);
   return sortedItems[0]?.source_path ?? null;
+}
+
+function getLatestModifiedDateTime(items: ArchiveItem[]) {
+  const latestModifiedMs = items.reduce(
+    (latest, item) => (Number.isFinite(item.modified_ms) && item.modified_ms > latest ? item.modified_ms : latest),
+    0
+  );
+  return latestModifiedMs > 0 ? new Date(latestModifiedMs).toISOString() : null;
 }
 
 function getYearsAgo(date: string) {
