@@ -2474,6 +2474,26 @@ h2 {
   background: rgba(14, 21, 19, 0.58);
 }
 
+.life-map-milestone-manage {
+  border: 1px solid rgba(228, 179, 99, 0.16);
+  border-radius: 999px;
+  padding: 7px 11px;
+  color: rgba(248, 232, 198, 0.62);
+  background: rgba(228, 179, 99, 0.065);
+  font-size: 0.66rem;
+  font-weight: 950;
+  letter-spacing: 0.04em;
+  box-shadow: inset 0 0 16px rgba(228, 179, 99, 0.035);
+  transition: border-color 180ms ease, color 180ms ease, background 180ms ease, box-shadow 180ms ease;
+}
+
+.life-map-milestone-manage:hover {
+  border-color: rgba(228, 179, 99, 0.3);
+  color: rgba(255, 225, 163, 0.9);
+  background: rgba(228, 179, 99, 0.11);
+  box-shadow: 0 0 22px rgba(228, 179, 99, 0.08);
+}
+
 .life-map-milestone-toggle input {
   width: 28px;
   height: 15px;
@@ -3155,6 +3175,181 @@ h2 {
   font-size: 0.82rem;
   font-weight: 800;
   text-align: center;
+}
+
+.life-map-milestone-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background:
+    radial-gradient(circle at 50% 40%, rgba(228, 179, 99, 0.1), transparent 28rem),
+    rgba(3, 6, 6, 0.64);
+  backdrop-filter: blur(12px);
+}
+
+.life-map-milestone-modal {
+  display: grid;
+  gap: 18px;
+  width: min(780px, 94vw);
+  max-height: min(760px, 88vh);
+  overflow: auto;
+  border: 1px solid rgba(228, 179, 99, 0.16);
+  border-radius: 28px;
+  padding: 22px;
+  color: #f8e8c6;
+  background:
+    radial-gradient(circle at 12% 0%, rgba(228, 179, 99, 0.12), transparent 26rem),
+    rgba(7, 12, 11, 0.94);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.52), inset 0 0 28px rgba(228, 179, 99, 0.035);
+}
+
+.life-map-milestone-modal header,
+.life-map-milestone-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.life-map-milestone-modal header span {
+  color: rgba(228, 179, 99, 0.62);
+  font-size: 0.68rem;
+  font-weight: 950;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.life-map-milestone-modal h3 {
+  margin: 4px 0 6px;
+  color: #fff5da;
+  font-size: 1.26rem;
+}
+
+.life-map-milestone-modal p {
+  margin: 0;
+  color: rgba(239, 247, 232, 0.54);
+  font-size: 0.78rem;
+}
+
+.life-map-milestone-list {
+  display: grid;
+  gap: 10px;
+  max-height: 240px;
+  overflow: auto;
+  padding-right: 4px;
+}
+
+.life-map-milestone-row {
+  align-items: center;
+  border: 1px solid rgba(239, 247, 232, 0.08);
+  border-radius: 18px;
+  padding: 12px;
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.life-map-milestone-row[data-visible="false"] {
+  opacity: 0.55;
+}
+
+.life-map-milestone-row strong {
+  display: block;
+  color: rgba(255, 245, 218, 0.92);
+  font-size: 0.88rem;
+}
+
+.life-map-milestone-row small {
+  display: block;
+  margin-top: 4px;
+  color: rgba(239, 247, 232, 0.48);
+  font-size: 0.72rem;
+}
+
+.life-map-milestone-row-actions,
+.life-map-milestone-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.life-map-milestone-row-actions button,
+.life-map-milestone-editor-actions button {
+  border: 1px solid rgba(228, 179, 99, 0.15);
+  border-radius: 999px;
+  padding: 7px 10px;
+  color: rgba(248, 232, 198, 0.72);
+  background: rgba(228, 179, 99, 0.06);
+  font-size: 0.7rem;
+  font-weight: 900;
+}
+
+.life-map-milestone-row-actions button:hover,
+.life-map-milestone-editor-actions button:hover {
+  border-color: rgba(228, 179, 99, 0.3);
+  color: #ffe1a3;
+  background: rgba(228, 179, 99, 0.11);
+}
+
+.life-map-milestone-row-actions button[data-confirming="true"] {
+  border-color: rgba(231, 169, 186, 0.35);
+  color: rgba(255, 210, 220, 0.92);
+  background: rgba(231, 169, 186, 0.12);
+}
+
+.life-map-milestone-editor {
+  display: grid;
+  gap: 12px;
+  border: 1px solid rgba(228, 179, 99, 0.12);
+  border-radius: 22px;
+  padding: 16px;
+  background: rgba(228, 179, 99, 0.035);
+}
+
+.life-map-milestone-editor > strong {
+  color: #fff5da;
+  font-size: 0.95rem;
+}
+
+.life-map-milestone-editor label {
+  display: grid;
+  gap: 6px;
+  color: rgba(239, 247, 232, 0.56);
+  font-size: 0.72rem;
+  font-weight: 900;
+}
+
+.life-map-milestone-editor input,
+.life-map-milestone-editor select {
+  width: 100%;
+  border: 1px solid rgba(239, 247, 232, 0.1);
+  border-radius: 14px;
+  padding: 10px 12px;
+  color: rgba(255, 245, 218, 0.92);
+  background: rgba(3, 7, 6, 0.58);
+  outline: none;
+}
+
+.life-map-milestone-editor input:focus,
+.life-map-milestone-editor select:focus {
+  border-color: rgba(228, 179, 99, 0.32);
+  box-shadow: 0 0 0 3px rgba(228, 179, 99, 0.08);
+}
+
+.life-map-milestone-visible-check {
+  display: flex !important;
+  align-items: center;
+  gap: 8px;
+}
+
+.life-map-milestone-visible-check input {
+  width: auto;
+}
+
+.life-map-milestone-error {
+  color: rgba(231, 169, 186, 0.86) !important;
 }
 
 .timeline-wrap {

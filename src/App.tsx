@@ -160,6 +160,21 @@ type AppSettings = {
 
 type MotionLevel = "full" | "reduced" | "off";
 
+type LifeMapMilestoneBasis = "age" | "date" | "year";
+type LifeMapMilestoneKind = "age" | "school" | "adult" | "custom";
+
+type LifeMapMilestoneConfig = {
+  id: string;
+  name: string;
+  type: LifeMapMilestoneBasis;
+  value: string;
+  kind: LifeMapMilestoneKind;
+  isDefault: boolean;
+  isVisible: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
 type BackupPayload = {
   version: number;
   exportedAt: string;
@@ -172,6 +187,7 @@ type BackupPayload = {
   recordTags: RecordTagMap;
   removedRecords: RemovedRecordBatch[];
   directImports?: DirectImportRecord[];
+  lifeMilestones?: LifeMapMilestoneConfig[];
 };
 
 type RecordTagMap = Record<string, string[]>;
@@ -405,7 +421,8 @@ type LifeMapMilestone = {
   date: string;
   label: string;
   description: string;
-  kind: "age" | "school" | "adult";
+  kind: LifeMapMilestoneKind;
+  config: LifeMapMilestoneConfig;
 };
 
 type LifeMapRange = {
@@ -451,6 +468,7 @@ const LIFE_SCAN_LOG_STORAGE_KEY = "lifeline-scan-log";
 const LIFE_RECORD_TAGS_STORAGE_KEY = "lifeline-record-tags";
 const LIFE_REMOVED_RECORDS_STORAGE_KEY = "lifeline-removed-records";
 const LIFE_DIRECT_IMPORTS_STORAGE_KEY = "lifeline-direct-imports";
+const LIFE_MAP_MILESTONES_STORAGE_KEY = "lifeline-map-milestones";
 const INTRO_DURATION_MS = 11200;
 const DEFAULT_DIARY_PATTERNS = ["diary", "journal", "haema", "일기", "yyyy-mm", "yyyymm", "yy-mm-dd"];
 const DEFAULT_BOOKMARK_CATEGORY_ID = "other";
@@ -544,6 +562,20 @@ const DEFAULT_SETTINGS: AppSettings = {
   lifeMapRangeEnabled: false,
   diaryPatterns: DEFAULT_DIARY_PATTERNS
 };
+
+const DEFAULT_LIFE_MAP_MILESTONES: LifeMapMilestoneConfig[] = [
+  { id: "age-10", name: "10살", type: "age", value: "10", kind: "age", isDefault: true, isVisible: true, createdAt: "system", updatedAt: "system" },
+  { id: "age-20", name: "20살", type: "age", value: "20", kind: "age", isDefault: true, isVisible: true, createdAt: "system", updatedAt: "system" },
+  { id: "age-30", name: "30살", type: "age", value: "30", kind: "age", isDefault: true, isVisible: true, createdAt: "system", updatedAt: "system" },
+  { id: "age-40", name: "40살", type: "age", value: "40", kind: "age", isDefault: true, isVisible: true, createdAt: "system", updatedAt: "system" },
+  { id: "age-50", name: "50살", type: "age", value: "50", kind: "age", isDefault: true, isVisible: true, createdAt: "system", updatedAt: "system" },
+  { id: "age-60", name: "60살", type: "age", value: "60", kind: "age", isDefault: true, isVisible: true, createdAt: "system", updatedAt: "system" },
+  { id: "school-kindergarten", name: "유치원 입학 무렵", type: "age", value: "4", kind: "school", isDefault: true, isVisible: true, createdAt: "system", updatedAt: "system" },
+  { id: "school-elementary", name: "초등학교 입학 무렵", type: "age", value: "7", kind: "school", isDefault: true, isVisible: true, createdAt: "system", updatedAt: "system" },
+  { id: "school-middle", name: "중학교 입학 무렵", type: "age", value: "13", kind: "school", isDefault: true, isVisible: true, createdAt: "system", updatedAt: "system" },
+  { id: "school-high", name: "고등학교 입학 무렵", type: "age", value: "16", kind: "school", isDefault: true, isVisible: true, createdAt: "system", updatedAt: "system" },
+  { id: "adult", name: "성인이 된 무렵", type: "age", value: "19", kind: "adult", isDefault: true, isVisible: true, createdAt: "system", updatedAt: "system" }
+];
 
 const SUPPORTED_FILE_FORMATS: SupportedFileFormat[] = [
   {
@@ -814,6 +846,7 @@ function App() {
   const [recordTags, setRecordTags] = useState<RecordTagMap>(() => loadRecordTags());
   const [removedRecords, setRemovedRecords] = useState<RemovedRecordBatch[]>(() => loadRemovedRecords());
   const [directImports, setDirectImports] = useState<DirectImportRecord[]>(() => loadDirectImports());
+  const [lifeMilestones, setLifeMilestones] = useState<LifeMapMilestoneConfig[]>(() => loadLifeMapMilestones());
   const [directImportProgress, setDirectImportProgress] = useState<DirectImportProgress | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchHits, setSearchHits] = useState<ArchiveSearchHit[]>([]);
@@ -1112,6 +1145,10 @@ function App() {
   useEffect(() => {
     saveDirectImports(directImports);
   }, [directImports]);
+
+  useEffect(() => {
+    saveLifeMapMilestones(lifeMilestones);
+  }, [lifeMilestones]);
 
   useEffect(() => {
     if (!status || isScanning) return;
@@ -1421,6 +1458,7 @@ function App() {
     setRecordTags({});
     setRemovedRecords([]);
     setDirectImports([]);
+    setLifeMilestones(DEFAULT_LIFE_MAP_MILESTONES);
     setDirectImportProgress(null);
     setSearchQuery("");
     setSearchHits([]);
@@ -2159,7 +2197,8 @@ function App() {
       scanLog,
       recordTags,
       removedRecords,
-      directImports
+      directImports,
+      lifeMilestones
     };
 
     await invoke("write_text_file", {
@@ -2198,6 +2237,7 @@ function App() {
     setRecordTags(backup.recordTags ?? {});
     setRemovedRecords(normalizeRemovedRecords(backup.removedRecords ?? []));
     setDirectImports(normalizeDirectImports(backup.directImports ?? []));
+    setLifeMilestones(normalizeLifeMapMilestones(backup.lifeMilestones));
 
     if (backup.profile) {
       setProfile(backup.profile);
@@ -2749,10 +2789,12 @@ function App() {
                 events={[]}
                 categories={eventCategories}
                 birthDate={profile?.birthDate ?? null}
+                milestoneConfigs={lifeMilestones}
                 showMilestones={settings.lifeMapMilestonesEnabled}
                 showLifeRange={settings.lifeMapRangeEnabled}
                 onSelect={selectPoint}
                 onOpenDate={openEventDate}
+                onUpdateMilestones={setLifeMilestones}
                 onToggleMilestones={(enabled) =>
                   setSettings((currentSettings) => ({ ...currentSettings, lifeMapMilestonesEnabled: enabled }))
                 }
@@ -3126,10 +3168,12 @@ function LifeMapView({
   events,
   categories,
   birthDate,
+  milestoneConfigs,
   showMilestones,
   showLifeRange,
   onSelect,
   onOpenDate,
+  onUpdateMilestones,
   onToggleMilestones,
   onToggleLifeRange
 }: {
@@ -3137,15 +3181,18 @@ function LifeMapView({
   events: LifeEvent[];
   categories: BookmarkCategory[];
   birthDate: string | null;
+  milestoneConfigs: LifeMapMilestoneConfig[];
   showMilestones: boolean;
   showLifeRange: boolean;
   onSelect: (point: TimelinePoint) => void;
   onOpenDate: (event: LifeEvent) => void;
+  onUpdateMilestones: (milestones: LifeMapMilestoneConfig[]) => void;
   onToggleMilestones: (enabled: boolean) => void;
   onToggleLifeRange: (enabled: boolean) => void;
 }) {
   const [activeMilestoneId, setActiveMilestoneId] = useState<string | null>(null);
-  const milestones = useMemo(() => buildLifeMapMilestones(birthDate), [birthDate]);
+  const [isMilestoneManagerOpen, setIsMilestoneManagerOpen] = useState(false);
+  const milestones = useMemo(() => buildLifeMapMilestones(birthDate, milestoneConfigs), [birthDate, milestoneConfigs]);
   const lifeRange = useMemo(() => buildLifeMapRange(birthDate), [birthDate]);
   const shouldShowLifeRange = showLifeRange && Boolean(lifeRange);
   const importantEvents = events
@@ -3178,6 +3225,13 @@ function LifeMapView({
             />
             <span>생애 이정표</span>
           </label>
+          <button
+            type="button"
+            className="life-map-milestone-manage"
+            onClick={() => setIsMilestoneManagerOpen(true)}
+          >
+            이정표 관리
+          </button>
           <label className="life-map-milestone-toggle">
             <input
               type="checkbox"
@@ -3189,6 +3243,14 @@ function LifeMapView({
           <span>Now</span>
         </div>
       </div>
+      {isMilestoneManagerOpen ? (
+        <LifeMapMilestoneManager
+          birthDate={birthDate}
+          milestones={milestoneConfigs}
+          onChange={onUpdateMilestones}
+          onClose={() => setIsMilestoneManagerOpen(false)}
+        />
+      ) : null}
       <div
         className="life-map-field"
         data-life-range={shouldShowLifeRange ? "true" : "false"}
@@ -3330,6 +3392,226 @@ function LifeMapView({
         흐린 빛은 비어 있던 해, 금빛은 기록이 머문 시간입니다.
       </p>
     </section>
+  );
+}
+
+type LifeMapMilestoneForm = {
+  name: string;
+  type: LifeMapMilestoneBasis;
+  value: string;
+  isVisible: boolean;
+};
+
+const EMPTY_LIFE_MAP_MILESTONE_FORM: LifeMapMilestoneForm = {
+  name: "",
+  type: "age",
+  value: "",
+  isVisible: true
+};
+
+function LifeMapMilestoneManager({
+  birthDate,
+  milestones,
+  onChange,
+  onClose
+}: {
+  birthDate: string | null;
+  milestones: LifeMapMilestoneConfig[];
+  onChange: (milestones: LifeMapMilestoneConfig[]) => void;
+  onClose: () => void;
+}) {
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [form, setForm] = useState<LifeMapMilestoneForm>(EMPTY_LIFE_MAP_MILESTONE_FORM);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    function closeOnEscape(event: globalThis.KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [onClose]);
+
+  function resetForm() {
+    setEditingId(null);
+    setForm(EMPTY_LIFE_MAP_MILESTONE_FORM);
+    setError("");
+  }
+
+  function editMilestone(milestone: LifeMapMilestoneConfig) {
+    setPendingDeleteId(null);
+    setEditingId(milestone.id);
+    setForm({
+      name: milestone.name,
+      type: milestone.type,
+      value: milestone.value,
+      isVisible: milestone.isVisible
+    });
+    setError("");
+  }
+
+  function saveMilestone() {
+    const validation = validateLifeMapMilestoneForm(form);
+    if (validation) {
+      setError(validation);
+      return;
+    }
+
+    const now = new Date().toISOString();
+    if (editingId) {
+      onChange(normalizeLifeMapMilestones(milestones.map((milestone) => (
+        milestone.id === editingId
+          ? {
+              ...milestone,
+              name: form.name.trim(),
+              type: form.type,
+              value: normalizeLifeMapMilestoneValue(form.type, form.value),
+              isVisible: form.isVisible,
+              updatedAt: now
+            }
+          : milestone
+      ))));
+    } else {
+      onChange(normalizeLifeMapMilestones([
+        ...milestones,
+        {
+          id: `custom-${Date.now()}`,
+          name: form.name.trim(),
+          type: form.type,
+          value: normalizeLifeMapMilestoneValue(form.type, form.value),
+          kind: "custom",
+          isDefault: false,
+          isVisible: form.isVisible,
+          createdAt: now,
+          updatedAt: now
+        }
+      ]));
+    }
+
+    resetForm();
+  }
+
+  function removeMilestone(milestone: LifeMapMilestoneConfig) {
+    if (pendingDeleteId !== milestone.id) {
+      setPendingDeleteId(milestone.id);
+      return;
+    }
+    const now = new Date().toISOString();
+    onChange(normalizeLifeMapMilestones(
+      milestone.isDefault
+        ? milestones.map((candidate) => (
+            candidate.id === milestone.id
+              ? { ...candidate, isVisible: false, updatedAt: now }
+              : candidate
+          ))
+        : milestones.filter((candidate) => candidate.id !== milestone.id)
+    ));
+    setPendingDeleteId(null);
+    if (editingId === milestone.id) resetForm();
+  }
+
+  function toggleMilestoneVisibility(milestone: LifeMapMilestoneConfig) {
+    const now = new Date().toISOString();
+    onChange(normalizeLifeMapMilestones(milestones.map((candidate) => (
+      candidate.id === milestone.id
+        ? { ...candidate, isVisible: !candidate.isVisible, updatedAt: now }
+        : candidate
+    ))));
+  }
+
+  function restoreDefaultMilestones() {
+    onChange(restoreDefaultLifeMapMilestones(milestones));
+    resetForm();
+  }
+
+  return (
+    <div
+      className="life-map-milestone-modal-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <section className="life-map-milestone-modal" role="dialog" aria-modal="true" aria-label="생애 이정표 관리">
+        <header>
+          <div>
+            <span>Life map markers</span>
+            <h3>이정표 관리</h3>
+            <p>생애지도에서만 보이는 조용한 기준점을 조정합니다.</p>
+          </div>
+          <button type="button" className="panel-close" onClick={onClose} aria-label="닫기">×</button>
+        </header>
+
+        <div className="life-map-milestone-list">
+          {milestones.map((milestone) => {
+            const date = resolveLifeMapMilestoneDate(birthDate, milestone, true);
+            return (
+              <article className="life-map-milestone-row" data-visible={milestone.isVisible ? "true" : "false"} key={milestone.id}>
+                <div>
+                  <strong>{milestone.name}</strong>
+                  <small>{getLifeMapMilestoneBasisLabel(milestone)} · {date ? formatManagedMilestoneDate(date, milestone.type) : "날짜 계산 전"}</small>
+                </div>
+                <div className="life-map-milestone-row-actions">
+                  <button type="button" onClick={() => toggleMilestoneVisibility(milestone)}>
+                    {milestone.isVisible ? "표시" : "숨김"}
+                  </button>
+                  <button type="button" onClick={() => editMilestone(milestone)}>수정</button>
+                  <button type="button" data-confirming={pendingDeleteId === milestone.id ? "true" : "false"} onClick={() => removeMilestone(milestone)}>
+                    {pendingDeleteId === milestone.id ? "확인" : milestone.isDefault ? "숨김" : "삭제"}
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+
+        <div className="life-map-milestone-editor">
+          <strong>{editingId ? "이정표 수정" : "새 이정표 추가"}</strong>
+          <label>
+            이름
+            <input
+              value={form.name}
+              onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))}
+              placeholder="대학교 입학 무렵"
+            />
+          </label>
+          <label>
+            기준 방식
+            <select
+              value={form.type}
+              onChange={(event) => setForm((current) => ({ ...current, type: event.target.value as LifeMapMilestoneBasis, value: "" }))}
+            >
+              <option value="age">나이 기준</option>
+              <option value="date">날짜 기준</option>
+              <option value="year">연도 기준</option>
+            </select>
+          </label>
+          <label>
+            기준값
+            <input
+              value={form.value}
+              onChange={(event) => setForm((current) => ({ ...current, value: event.target.value }))}
+              placeholder={form.type === "age" ? "25" : form.type === "year" ? "2020" : "2018-03-02"}
+            />
+          </label>
+          <label className="life-map-milestone-visible-check">
+            <input
+              type="checkbox"
+              checked={form.isVisible}
+              onChange={(event) => setForm((current) => ({ ...current, isVisible: event.target.checked }))}
+            />
+            생애지도에 표시
+          </label>
+          {error ? <p className="life-map-milestone-error">{error}</p> : null}
+          <div className="life-map-milestone-editor-actions">
+            <button type="button" onClick={saveMilestone}>{editingId ? "저장" : "추가"}</button>
+            <button type="button" onClick={resetForm}>비우기</button>
+            <button type="button" onClick={restoreDefaultMilestones}>기본 이정표 복원</button>
+          </div>
+        </div>
+      </section>
+    </div>
   );
 }
 
@@ -7731,6 +8013,67 @@ function saveDirectImports(records: DirectImportRecord[]) {
   window.localStorage.setItem(LIFE_DIRECT_IMPORTS_STORAGE_KEY, JSON.stringify(normalizeDirectImports(records).slice(0, 80)));
 }
 
+function loadLifeMapMilestones(): LifeMapMilestoneConfig[] {
+  return normalizeLifeMapMilestones(loadJsonArray<LifeMapMilestoneConfig>(LIFE_MAP_MILESTONES_STORAGE_KEY));
+}
+
+function saveLifeMapMilestones(milestones: LifeMapMilestoneConfig[]) {
+  window.localStorage.setItem(LIFE_MAP_MILESTONES_STORAGE_KEY, JSON.stringify(normalizeLifeMapMilestones(milestones)));
+}
+
+function normalizeLifeMapMilestones(milestones?: LifeMapMilestoneConfig[]) {
+  const now = new Date().toISOString();
+  const byId = new Map<string, LifeMapMilestoneConfig>();
+
+  DEFAULT_LIFE_MAP_MILESTONES.forEach((milestone) => {
+    byId.set(milestone.id, { ...milestone });
+  });
+
+  (milestones ?? []).forEach((milestone) => {
+    if (!milestone || typeof milestone.id !== "string" || !milestone.id.trim()) return;
+    const defaultMilestone = DEFAULT_LIFE_MAP_MILESTONES.find((candidate) => candidate.id === milestone.id);
+    const type = isLifeMapMilestoneBasis(milestone.type) ? milestone.type : defaultMilestone?.type ?? "age";
+    const value = typeof milestone.value === "string" && milestone.value.trim()
+      ? normalizeLifeMapMilestoneValue(type, milestone.value)
+      : defaultMilestone?.value ?? "";
+    const name = typeof milestone.name === "string" && milestone.name.trim()
+      ? milestone.name.trim()
+      : defaultMilestone?.name ?? "생애 이정표";
+    const kind = isLifeMapMilestoneKind(milestone.kind) ? milestone.kind : defaultMilestone?.kind ?? "custom";
+    const isDefault = Boolean(defaultMilestone);
+
+    byId.set(milestone.id.trim(), {
+      id: milestone.id.trim(),
+      name,
+      type,
+      value,
+      kind,
+      isDefault,
+      isVisible: typeof milestone.isVisible === "boolean" ? milestone.isVisible : true,
+      createdAt: milestone.createdAt || defaultMilestone?.createdAt || now,
+      updatedAt: milestone.updatedAt || now
+    });
+  });
+
+  return [...byId.values()].sort((left, right) => {
+    if (left.isDefault !== right.isDefault) return left.isDefault ? -1 : 1;
+    return left.createdAt.localeCompare(right.createdAt);
+  });
+}
+
+function restoreDefaultLifeMapMilestones(milestones: LifeMapMilestoneConfig[]) {
+  const customMilestones = normalizeLifeMapMilestones(milestones).filter((milestone) => !milestone.isDefault);
+  return normalizeLifeMapMilestones([...DEFAULT_LIFE_MAP_MILESTONES, ...customMilestones]);
+}
+
+function isLifeMapMilestoneBasis(value: unknown): value is LifeMapMilestoneBasis {
+  return value === "age" || value === "date" || value === "year";
+}
+
+function isLifeMapMilestoneKind(value: unknown): value is LifeMapMilestoneKind {
+  return value === "age" || value === "school" || value === "adult" || value === "custom";
+}
+
 function normalizeDirectImports(records: DirectImportRecord[]): DirectImportRecord[] {
   return records
     .filter((record) => record.id && record.addedAt && Array.isArray(record.sourcePaths))
@@ -7806,7 +8149,8 @@ function clearLocalLifeData() {
     LIFE_SCAN_LOG_STORAGE_KEY,
     LIFE_RECORD_TAGS_STORAGE_KEY,
     LIFE_REMOVED_RECORDS_STORAGE_KEY,
-    LIFE_DIRECT_IMPORTS_STORAGE_KEY
+    LIFE_DIRECT_IMPORTS_STORAGE_KEY,
+    LIFE_MAP_MILESTONES_STORAGE_KEY
   ].forEach((key) => window.localStorage.removeItem(key));
 }
 
@@ -8417,63 +8761,92 @@ function getTimelineTravelEventPosition(event: LifeEvent, fallbackPosition: numb
   return Math.min(maxPosition, Math.max(minPosition, basePosition + offset));
 }
 
-function buildLifeMapMilestones(birthDate?: string | null): LifeMapMilestone[] {
+function buildLifeMapMilestones(birthDate: string | null | undefined, configs: LifeMapMilestoneConfig[]): LifeMapMilestone[] {
   if (!birthDate || !isFullDate(birthDate)) return [];
 
+  return normalizeLifeMapMilestones(configs)
+    .filter((config) => config.isVisible)
+    .map((config) => {
+      const date = resolveLifeMapMilestoneDate(birthDate, config, false);
+      if (!date) return null;
+      return {
+        id: config.id,
+        date,
+        label: config.name,
+        description: getLifeMapMilestoneDescription(config),
+        kind: config.kind,
+        config
+      };
+    })
+    .filter((milestone): milestone is LifeMapMilestone => Boolean(milestone))
+    .sort((left, right) => left.date.localeCompare(right.date));
+}
+
+function resolveLifeMapMilestoneDate(
+  birthDate: string | null | undefined,
+  milestone: LifeMapMilestoneConfig,
+  includeFuture: boolean
+) {
+  if (!birthDate || !isFullDate(birthDate)) return null;
   const birth = parseLocalDate(birthDate);
-  if (!birth) return [];
+  if (!birth) return null;
 
-  const today = new Date();
-  const milestones: LifeMapMilestone[] = [];
-  const birthYear = birth.getFullYear();
-  const birthMonth = birth.getMonth();
-  const birthDay = birth.getDate();
-
-  [10, 20, 30, 40, 50, 60].forEach((age) => {
-    const date = new Date(birthYear + age, birthMonth, birthDay);
-    if (date <= today) {
-      milestones.push({
-        id: `age-${age}`,
-        date: toDateInputValue(date),
-        label: `${age}살`,
-        description: `${age}살이 된 무렵`,
-        kind: "age"
-      });
-    }
-  });
-
-  const schoolMilestones = [
-    { id: "kindergarten", offset: 4, label: "유치원 입학 무렵", description: "유치원을 시작했을 무렵" },
-    { id: "elementary", offset: 7, label: "초등 입학 무렵", description: "초등학교를 시작했을 무렵" },
-    { id: "middle", offset: 13, label: "중학교 입학 무렵", description: "중학교를 시작했을 무렵" },
-    { id: "high", offset: 16, label: "고등학교 입학 무렵", description: "고등학교를 시작했을 무렵" }
-  ];
-
-  schoolMilestones.forEach((milestone) => {
-    const date = new Date(birthYear + milestone.offset, 2, 1);
-    if (date <= today) {
-      milestones.push({
-        id: `school-${milestone.id}`,
-        date: toDateInputValue(date),
-        label: milestone.label,
-        description: milestone.description,
-        kind: "school"
-      });
-    }
-  });
-
-  const adultDate = new Date(birthYear + 19, birthMonth, birthDay);
-  if (adultDate <= today) {
-    milestones.push({
-      id: "adult",
-      date: toDateInputValue(adultDate),
-      label: "성인",
-      description: "성인이 된 무렵",
-      kind: "adult"
-    });
+  let date: Date | null = null;
+  if (milestone.type === "age") {
+    const age = Number.parseInt(milestone.value, 10);
+    if (!Number.isFinite(age) || age < 0 || age > 130) return null;
+    date = new Date(birth.getFullYear() + age, birth.getMonth(), birth.getDate());
+  } else if (milestone.type === "date") {
+    if (!isFullDate(milestone.value)) return null;
+    date = parseLocalDate(milestone.value);
+  } else if (milestone.type === "year") {
+    if (!/^\d{4}$/.test(milestone.value)) return null;
+    date = new Date(Number.parseInt(milestone.value, 10), 6, 1);
   }
 
-  return milestones.sort((left, right) => left.date.localeCompare(right.date));
+  if (!date) return null;
+  if (!includeFuture && date > new Date()) return null;
+  return toDateInputValue(date);
+}
+
+function getLifeMapMilestoneDescription(milestone: LifeMapMilestoneConfig) {
+  if (milestone.kind === "adult") return "성인이 된 무렵";
+  if (milestone.kind === "school") return `${milestone.name}을 지나던 시기`;
+  if (milestone.type === "age") return `${milestone.value}살이 된 무렵`;
+  if (milestone.type === "year") return `${milestone.value}년 무렵`;
+  return milestone.value;
+}
+
+function getLifeMapMilestoneBasisLabel(milestone: LifeMapMilestoneConfig) {
+  if (milestone.type === "age") return `나이 기준 · ${milestone.value}세`;
+  if (milestone.type === "year") return `연도 기준 · ${milestone.value}년`;
+  return "날짜 기준";
+}
+
+function formatManagedMilestoneDate(date: string, type: LifeMapMilestoneBasis) {
+  if (type === "year") return `${date.slice(0, 4)}년`;
+  return date;
+}
+
+function validateLifeMapMilestoneForm(form: LifeMapMilestoneForm) {
+  if (!form.name.trim()) return "이정표 이름을 입력해 주세요.";
+  const value = form.value.trim();
+  if (!value) return "기준값을 입력해 주세요.";
+  if (form.type === "age") {
+    const age = Number.parseInt(value, 10);
+    if (!/^\d+$/.test(value) || !Number.isFinite(age) || age < 0 || age > 130) {
+      return "나이 기준은 0~130 사이 숫자로 입력해 주세요.";
+    }
+  }
+  if (form.type === "date" && !isFullDate(value)) return "날짜는 YYYY-MM-DD 형식으로 입력해 주세요.";
+  if (form.type === "year" && !/^\d{4}$/.test(value)) return "연도는 YYYY 형식으로 입력해 주세요.";
+  return "";
+}
+
+function normalizeLifeMapMilestoneValue(type: LifeMapMilestoneBasis, value: string) {
+  const trimmedValue = value.trim();
+  if (type === "age") return String(Number.parseInt(trimmedValue, 10));
+  return trimmedValue;
 }
 
 function buildLifeMapRange(birthDate?: string | null): LifeMapRange | null {
