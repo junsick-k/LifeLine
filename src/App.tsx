@@ -831,6 +831,8 @@ function App() {
   const drillTimer = useRef<number | null>(null);
   const introTimer = useRef<number | null>(null);
   const introBirthAudioRef = useRef<HTMLAudioElement | null>(null);
+  const introBirthPreloadRef = useRef<HTMLAudioElement | null>(null);
+  const pendingIntroSoundRetryRef = useRef(false);
   const ambientAudioRef = useRef<HTMLAudioElement | null>(null);
   const analysisRunRef = useRef(0);
   const scannedFoldersRef = useRef<string[]>([]);
@@ -846,29 +848,59 @@ function App() {
   useEffect(() => {
     if (settings.soundEnabled && settings.introSoundEnabled) return;
 
+    pendingIntroSoundRetryRef.current = false;
     fadeOutAudioElement(introBirthAudioRef.current, 900);
     introBirthAudioRef.current = null;
   }, [settings.introSoundEnabled, settings.soundEnabled]);
 
   useEffect(() => {
+    if (!settings.soundEnabled || !settings.introSoundEnabled) {
+      introBirthPreloadRef.current = null;
+      return;
+    }
+
+    const introAudio = new Audio(SOUND_PATHS.introBirth);
+    introAudio.preload = "auto";
+    introAudio.load();
+    introBirthPreloadRef.current = introAudio;
+  }, [settings.introSoundEnabled, settings.soundEnabled]);
+
+  function trackIntroBirthAudio(introAudio: HTMLAudioElement | null) {
+    introBirthAudioRef.current = introAudio;
+    if (!introAudio) return;
+
+    const cleanupIntroAudio = () => {
+      if (introBirthAudioRef.current === introAudio) {
+        introBirthAudioRef.current = null;
+      }
+    };
+
+    introAudio.addEventListener("ended", cleanupIntroAudio, { once: true });
+    introAudio.addEventListener("error", cleanupIntroAudio, { once: true });
+  }
+
+  function playIntroBirthSound(cooldownMs = 1200) {
+    if (!settingsRef.current.soundEnabled || !settingsRef.current.introSoundEnabled) return;
+
+    stopAudioElement(introBirthAudioRef.current);
+    const introAudio = playSound(SOUND_PATHS.introBirth, settingsRef.current.soundVolume * 0.42, {
+      cooldownMs,
+      restart: true,
+      onPlayBlocked: () => {
+        pendingIntroSoundRetryRef.current = true;
+      },
+      onPlayStarted: () => {
+        pendingIntroSoundRetryRef.current = false;
+      }
+    });
+    trackIntroBirthAudio(introAudio);
+  }
+
+  useEffect(() => {
     if (introState !== "intro") return;
 
     if (settings.soundEnabled && settings.introSoundEnabled) {
-      stopAudioElement(introBirthAudioRef.current);
-      const introAudio = playSound(SOUND_PATHS.introBirth, settings.soundVolume * 0.42, {
-        cooldownMs: 1200,
-        restart: true
-      });
-      introBirthAudioRef.current = introAudio;
-      if (introAudio) {
-        const cleanupIntroAudio = () => {
-          if (introBirthAudioRef.current === introAudio) {
-            introBirthAudioRef.current = null;
-          }
-        };
-        introAudio.addEventListener("ended", cleanupIntroAudio, { once: true });
-        introAudio.addEventListener("error", cleanupIntroAudio, { once: true });
-      }
+      playIntroBirthSound();
     }
 
     introTimer.current = window.setTimeout(() => {
@@ -883,6 +915,24 @@ function App() {
       }
     };
   }, [introState, settings.introSoundEnabled, settings.soundEnabled, settings.soundVolume]);
+
+  useEffect(() => {
+    if (introState !== "intro") return;
+
+    function retryIntroSoundAfterGesture() {
+      if (!pendingIntroSoundRetryRef.current) return;
+      pendingIntroSoundRetryRef.current = false;
+      playIntroBirthSound(0);
+    }
+
+    window.addEventListener("pointerdown", retryIntroSoundAfterGesture, { capture: true });
+    window.addEventListener("keydown", retryIntroSoundAfterGesture, { capture: true });
+
+    return () => {
+      window.removeEventListener("pointerdown", retryIntroSoundAfterGesture, { capture: true });
+      window.removeEventListener("keydown", retryIntroSoundAfterGesture, { capture: true });
+    };
+  }, [introState]);
 
   useEffect(() => {
     function updateViewportWidth() {
@@ -1218,6 +1268,7 @@ function App() {
   const timelineEraNote = useMemo(() => getTimelineEraNote(timelineTravelPage), [timelineTravelPage]);
   const shouldShowTimelineEraNote =
     isExpandedYearTimeline &&
+    introState === "ready" &&
     lifeViewMode === "travel" &&
     !isFilterOpen &&
     !isEventPanelOpen &&
@@ -2608,7 +2659,7 @@ function App() {
           <>
             <div className="timeline-meta">
               <span>{renderModeLabel(mode, selectedYear, selectedMonth)}</span>
-              <div className="life-view-switch" aria-label="생애 보기 모드">
+              <div className="life-view-switch" data-active-mode={lifeViewMode} aria-label="생애 보기 모드">
                 <button
                   type="button"
                   data-active={lifeViewMode === "travel" ? "true" : "false"}
@@ -8014,6 +8065,8 @@ type SoundOptions = {
   cooldownMs?: number;
   maxConcurrent?: number;
   restart?: boolean;
+  onPlayStarted?: () => void;
+  onPlayBlocked?: (error: unknown) => void;
 };
 
 function playSound(path: string, volume = 0.3, options: SoundOptions = {}) {
@@ -8055,7 +8108,9 @@ function playRawSound(path: string, volume = 0.3, options: SoundOptions = {}) {
     audio.addEventListener("ended", releaseActiveSound, { once: true });
     audio.addEventListener("error", releaseActiveSound, { once: true });
   }
-  audio.play().catch(() => {
+  audio.play().then(() => {
+    options.onPlayStarted?.();
+  }).catch((error) => {
     if (options.maxConcurrent) {
       const activeCount = activeSoundCounts.get(path) ?? 1;
       if (activeCount <= 1) {
@@ -8064,6 +8119,7 @@ function playRawSound(path: string, volume = 0.3, options: SoundOptions = {}) {
         activeSoundCounts.set(path, activeCount - 1);
       }
     }
+    options.onPlayBlocked?.(error);
     // Some webviews block autoplay until the first user gesture. The app should stay quiet, not fail.
   });
   return audio;
