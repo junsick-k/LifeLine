@@ -8344,18 +8344,21 @@ function getTimelineTravelEventPosition(event: LifeEvent, fallbackPosition: numb
   const itemCountInPage = Math.min(TIMELINE_TRAVEL_POINTS_PER_PAGE, Math.max(1, points.length - pageStartIndex));
   const pageStep = getTimelineTravelPageStep();
   const yearProgress = getYearProgress(Number(yearText), Number(monthText), Number(dayText));
+  const edgeEventRoom = pageStep * 0.34;
+  const minPosition = TIMELINE_TRAVEL_SAFE_START - edgeEventRoom;
+  const maxPosition = TIMELINE_TRAVEL_SAFE_END + edgeEventRoom;
   const leftRoom =
-    itemIndexInPage > 0 ? pageStep * 0.42 : Math.min(pageStep * 0.42, basePosition - TIMELINE_TRAVEL_SAFE_START);
+    itemIndexInPage > 0 ? pageStep * 0.42 : Math.min(pageStep * 0.42, basePosition - minPosition);
   const rightRoom =
     itemIndexInPage < itemCountInPage - 1
       ? pageStep * 0.42
-      : Math.min(pageStep * 0.42, TIMELINE_TRAVEL_SAFE_END - basePosition);
+      : Math.min(pageStep * 0.42, maxPosition - basePosition);
   const offset =
     yearProgress < 0.5
       ? -(0.5 - yearProgress) * 2 * leftRoom
       : (yearProgress - 0.5) * 2 * rightRoom;
 
-  return Math.min(TIMELINE_TRAVEL_SAFE_END, Math.max(TIMELINE_TRAVEL_SAFE_START, basePosition + offset));
+  return Math.min(maxPosition, Math.max(minPosition, basePosition + offset));
 }
 
 function buildLifeMapMilestones(birthDate?: string | null): LifeMapMilestone[] {
