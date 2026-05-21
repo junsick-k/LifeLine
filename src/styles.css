@@ -3338,6 +3338,16 @@ h2 {
   box-shadow: 0 0 0 3px rgba(228, 179, 99, 0.08);
 }
 
+.life-map-milestone-date-grid {
+  display: grid;
+  grid-template-columns: 1.4fr 0.9fr 0.9fr;
+  gap: 8px;
+}
+
+.life-map-milestone-date-grid input {
+  text-align: center;
+}
+
 .life-map-milestone-visible-check {
   display: flex !important;
   align-items: center;

@@ -3526,6 +3526,18 @@ function LifeMapMilestoneManager({
     resetForm();
   }
 
+  const dateValueParts = splitLifeMapDateValue(form.value);
+
+  function updateDateValuePart(part: "year" | "month" | "day", value: string) {
+    const maxLength = part === "year" ? 4 : 2;
+    const normalizedValue = value.replace(/\D/g, "").slice(0, maxLength);
+    const nextParts = { ...dateValueParts, [part]: normalizedValue };
+    setForm((current) => ({
+      ...current,
+      value: `${nextParts.year}-${nextParts.month}-${nextParts.day}`
+    }));
+  }
+
   return (
     <div
       className="life-map-milestone-modal-backdrop"
@@ -3589,11 +3601,41 @@ function LifeMapMilestoneManager({
           </label>
           <label>
             기준값
-            <input
-              value={form.value}
-              onChange={(event) => setForm((current) => ({ ...current, value: event.target.value }))}
-              placeholder={form.type === "age" ? "25" : form.type === "year" ? "2020" : "2018-03-02"}
-            />
+            {form.type === "date" ? (
+              <div className="life-map-milestone-date-grid">
+                <input
+                  value={dateValueParts.year}
+                  inputMode="numeric"
+                  maxLength={4}
+                  onChange={(event) => updateDateValuePart("year", event.target.value)}
+                  placeholder="YYYY"
+                  aria-label="연도"
+                />
+                <input
+                  value={dateValueParts.month}
+                  inputMode="numeric"
+                  maxLength={2}
+                  onChange={(event) => updateDateValuePart("month", event.target.value)}
+                  placeholder="MM"
+                  aria-label="월"
+                />
+                <input
+                  value={dateValueParts.day}
+                  inputMode="numeric"
+                  maxLength={2}
+                  onChange={(event) => updateDateValuePart("day", event.target.value)}
+                  placeholder="DD"
+                  aria-label="일"
+                />
+              </div>
+            ) : (
+              <input
+                value={form.value}
+                inputMode="numeric"
+                onChange={(event) => setForm((current) => ({ ...current, value: event.target.value }))}
+                placeholder={form.type === "age" ? "25" : "2020"}
+              />
+            )}
           </label>
           <label className="life-map-milestone-visible-check">
             <input
@@ -8841,6 +8883,15 @@ function validateLifeMapMilestoneForm(form: LifeMapMilestoneForm) {
   if (form.type === "date" && !isFullDate(value)) return "날짜는 YYYY-MM-DD 형식으로 입력해 주세요.";
   if (form.type === "year" && !/^\d{4}$/.test(value)) return "연도는 YYYY 형식으로 입력해 주세요.";
   return "";
+}
+
+function splitLifeMapDateValue(value: string) {
+  const [year = "", month = "", day = ""] = value.split("-");
+  return {
+    year: year.replace(/\D/g, "").slice(0, 4),
+    month: month.replace(/\D/g, "").slice(0, 2),
+    day: day.replace(/\D/g, "").slice(0, 2)
+  };
 }
 
 function normalizeLifeMapMilestoneValue(type: LifeMapMilestoneBasis, value: string) {
