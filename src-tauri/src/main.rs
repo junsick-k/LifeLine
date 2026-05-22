@@ -3766,6 +3766,9 @@ fn classify_file(path: &Path, diary_patterns: &[String]) -> Option<String> {
             }
         }
         "html" | "htm" => {
+            if youtube_history_kind_from_name(name).is_some() {
+                return Some("youtube".to_string());
+            }
             let prefix = read_file_prefix(path, 512 * 1024).unwrap_or_default();
             let text = String::from_utf8_lossy(&prefix);
             if looks_like_youtube_takeout_html(path, name, &text) {
@@ -6004,6 +6007,45 @@ hello
         assert!(search_items[0].name.contains("스펙 쌓기"));
         assert!(search_items[0].excerpt.as_deref().unwrap_or_default().contains("time=12:52:11"));
         assert!(search_items[0].excerpt.as_deref().unwrap_or_default().contains("youtube_search_history"));
+    }
+
+    #[test]
+    fn classifies_youtube_takeout_html_by_filename_during_normal_scan() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lifeline-youtube-normal-scan-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let watch_path = temp_dir.join("watch-history.html");
+        std::fs::write(
+            &watch_path,
+            format!(
+                "{}{}",
+                " ".repeat(620 * 1024),
+                r#"
+                <div class="outer-cell">
+                  <div class="content-cell">
+                    YouTube<br>
+                    <a href="https://www.youtube.com/watch?v=late">Late parsed video</a><br>
+                    <a href="https://www.youtube.com/channel/late">Late channel</a><br>
+                    2026. 5. 21. AM 11:17:12 KST<br>
+                    Product: YouTube
+                  </div>
+                </div>
+                "#
+            ),
+        )
+        .unwrap();
+
+        let result = scan_files_sync(vec![watch_path.to_string_lossy().to_string()], None, None).unwrap();
+        let _ = std::fs::remove_dir_all(&temp_dir);
+
+        assert_eq!(result.items.len(), 1);
+        assert_eq!(result.items[0].kind, "youtube");
+        assert!(result.items[0].excerpt.as_deref().unwrap_or_default().contains("youtube_watch_history"));
     }
 
     fn google_geo_uri_array_sample() -> &'static str {
