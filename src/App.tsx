@@ -437,7 +437,7 @@ type LifeMapRange = {
 
 type AppIntroState = "setup" | "intro" | "ready";
 type LifeEventScope = "major" | "minor";
-type BackDestination = "home" | "today" | "stats";
+type BackDestination = "home" | "today" | "stats" | "search";
 
 type BookmarkCategory = {
   id: string;
@@ -1897,6 +1897,8 @@ function App() {
           setIsTodayMemoriesOpen(true);
         } else if (backDestination === "stats") {
           setIsStatsOpen(true);
+        } else if (backDestination === "search" && quickSearchQuery.trim().length >= 2) {
+          setIsQuickSearchFocused(true);
         }
         setBackDestination(null);
         setMode("year");
@@ -2538,7 +2540,7 @@ function App() {
               onOpenDate={(date) => {
                 const dayItems = items.filter((item) => item.date === date);
                 setIsQuickSearchFocused(false);
-                setBackDestination(null);
+                setBackDestination("search");
                 setTransitionDirection("forward");
                 setDrillTransition(null);
                 setTimelineView("line");
@@ -2583,7 +2585,7 @@ function App() {
           onSearchChange={setSearchQuery}
           onOpenItem={(item) => {
             setIsFilterOpen(false);
-            openArchiveItemDate(item);
+            openArchiveItemDate(item, { backDestination: "search" });
           }}
           onClose={() => setIsFilterOpen(false)}
           onApply={applySearchAsFilter}
