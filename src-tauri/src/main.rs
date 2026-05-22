@@ -33,6 +33,16 @@ const DEFAULT_DIARY_NAME_PATTERNS: &[&str] = &[
     "yyyymm",
     "yy-mm-dd",
 ];
+const KO_AM: &str = "\u{C624}\u{C804}";
+const KO_PM: &str = "\u{C624}\u{D6C4}";
+const KO_YOUTUBE_SEARCHED: &str =
+    "\u{AC80}\u{C0C9}\u{D588}\u{C2B5}\u{B2C8}\u{B2E4}";
+const KO_YOUTUBE_WATCHED: &str =
+    "\u{C2DC}\u{CCAD}\u{D588}\u{C2B5}\u{B2C8}\u{B2E4}";
+const KO_YOUTUBE_PRODUCT: &str = "\u{C81C}\u{D488}: YouTube";
+const KO_OBJECT_SUFFIX_PAREN: &str = "\u{C744}(\u{B97C})";
+const KO_OBJECT_SUFFIX_EUL: &str = "\u{C744}";
+const KO_OBJECT_SUFFIX_REUL: &str = "\u{B97C}";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ArchiveItem {
@@ -1769,6 +1779,213 @@ fn build_chat_items(path: &Path, name: &str, size: u64, modified_ms: u128) -> Ve
 }
 
 fn build_youtube_items(path: &Path, name: &str, size: u64, modified_ms: u128) -> Vec<ArchiveItem> {
+    let source_path = archive_absolute_path(path);
+    let text = fs::read_to_string(path).unwrap_or_default();
+    let history_kind = youtube_history_kind_from_name(name);
+    let blocks = split_youtube_activity_blocks_v2(&text);
+    let mut items = Vec::new();
+
+    for (index, block) in blocks.iter().enumerate() {
+        let clean_text = clean_html_text(block);
+        if !looks_like_youtube_takeout_entry_v2(&clean_text, history_kind) {
+            continue;
+        }
+
+        let Some((date, time)) = parse_youtube_kst_datetime_v2(&clean_text) else {
+            continue;
+        };
+
+        let anchors = extract_html_links(block);
+        let action = detect_youtube_action_v2(history_kind, &clean_text);
+        let (title, channel, url) = if action == "search" {
+            let query = extract_youtube_search_query_v2(&clean_text)
+                .or_else(|| anchors.first().map(|entry| entry.1.clone()))
+                .unwrap_or_else(|| "YouTube 검색".to_string());
+            let search_url = anchors.first().map(|entry| entry.0.clone()).unwrap_or_default();
+            (query, None, search_url)
+        } else {
+            let title = anchors
+                .first()
+                .map(|entry| entry.1.clone())
+                .or_else(|| extract_youtube_watch_title_v2(&clean_text))
+                .unwrap_or_else(|| "YouTube 시청".to_string());
+            let channel = anchors.get(1).map(|entry| entry.1.clone());
+            let video_url = anchors.first().map(|entry| entry.0.clone()).unwrap_or_default();
+            (title, channel, video_url)
+        };
+
+        let name_prefix = if action == "search" {
+            "youtube search"
+        } else {
+            "youtube watch"
+        };
+        let display_title = if action == "search" {
+            format!("{title} 검색")
+        } else {
+            title.clone()
+        };
+        let mut excerpt_parts = vec![
+            if action == "search" {
+                "youtube_search_history".to_string()
+            } else {
+                "youtube_watch_history".to_string()
+            },
+            format!("time={}", time.clone().unwrap_or_default()),
+            format!("title={title}"),
+        ];
+        if let Some(channel_name) = channel.as_deref().filter(|value| !value.trim().is_empty()) {
+            excerpt_parts.push(format!("channel={channel_name}"));
+        }
+        if !url.trim().is_empty() {
+            excerpt_parts.push(format!("url={url}"));
+        }
+
+        items.push(ArchiveItem {
+            name: format!("{date} {name_prefix} - {display_title}"),
+            path: format!("{source_path}#youtube-{action}-{date}-{index}"),
+            source_path: source_path.clone(),
+            kind: "youtube".to_string(),
+            date,
+            size,
+            modified_ms,
+            page: Some(index + 1),
+            excerpt: Some(excerpt_parts.join(" | ")),
+        });
+    }
+
+    dedupe_exact_archive_records(items)
+}
+
+fn split_youtube_activity_blocks_v2(text: &str) -> Vec<String> {
+    let marker = "content-cell";
+    if text.contains(marker) {
+        return text
+            .split(marker)
+            .skip(1)
+            .map(|part| part.to_string())
+            .collect();
+    }
+
+    text.split("outer-cell")
+        .skip(1)
+        .map(|part| part.to_string())
+        .collect()
+}
+
+fn looks_like_youtube_takeout_entry_v2(clean_text: &str, file_kind: Option<&str>) -> bool {
+    clean_text.contains("YouTube")
+        && clean_text.contains("KST")
+        && (file_kind.is_some()
+            || clean_text.contains(KO_YOUTUBE_SEARCHED)
+            || clean_text.contains(KO_YOUTUBE_WATCHED)
+            || clean_text.contains("searched for")
+            || clean_text.contains("watched")
+            || clean_text.contains(KO_YOUTUBE_PRODUCT)
+            || clean_text.contains("Product: YouTube"))
+}
+
+fn detect_youtube_action_v2(file_kind: Option<&str>, clean_text: &str) -> &'static str {
+    if file_kind == Some("search")
+        || clean_text.contains(KO_YOUTUBE_SEARCHED)
+        || clean_text.contains("searched for")
+    {
+        "search"
+    } else {
+        "watch"
+    }
+}
+
+fn clean_youtube_action_subject(value: &str) -> String {
+    let mut cleaned = value.trim().trim_matches('"').trim().to_string();
+    for suffix in [
+        KO_OBJECT_SUFFIX_PAREN,
+        KO_OBJECT_SUFFIX_EUL,
+        KO_OBJECT_SUFFIX_REUL,
+        ".",
+    ] {
+        cleaned = cleaned.trim_end_matches(suffix).trim().to_string();
+    }
+    cleaned
+}
+
+fn extract_youtube_search_query_v2(clean_text: &str) -> Option<String> {
+    let mut cursor = 0;
+    while let Some(start_offset) = clean_text[cursor..].find('"') {
+        let start = cursor + start_offset;
+        let Some(end_offset) = clean_text[start + 1..].find('"') else {
+            break;
+        };
+        let end = start + 1 + end_offset;
+        let value = clean_text[start + 1..end].trim();
+        if !value.is_empty() && !value.eq_ignore_ascii_case("youtube") {
+            return Some(value.to_string());
+        }
+        cursor = end + 1;
+    }
+
+    clean_text
+        .split(KO_YOUTUBE_SEARCHED)
+        .next()
+        .and_then(|prefix| prefix.split("YouTube").last())
+        .map(clean_youtube_action_subject)
+        .filter(|value| !value.is_empty())
+}
+
+fn extract_youtube_watch_title_v2(clean_text: &str) -> Option<String> {
+    clean_text
+        .split(KO_YOUTUBE_WATCHED)
+        .next()
+        .and_then(|prefix| prefix.split("YouTube").last())
+        .map(clean_youtube_action_subject)
+        .filter(|value| !value.is_empty())
+}
+
+fn parse_youtube_kst_datetime_v2(clean_text: &str) -> Option<(String, Option<String>)> {
+    let tokens = clean_text.split_whitespace().collect::<Vec<_>>();
+
+    for index in 0..tokens.len().saturating_sub(5) {
+        if tokens.get(index + 5).copied() != Some("KST") {
+            continue;
+        }
+
+        let year = tokens[index].trim_end_matches('.').parse::<u16>().ok()?;
+        let month = tokens[index + 1].trim_end_matches('.').parse::<u8>().ok()?;
+        let day = tokens[index + 2].trim_end_matches('.').parse::<u8>().ok()?;
+        let meridiem = tokens[index + 3];
+        let time_parts = tokens[index + 4]
+            .split(':')
+            .filter_map(|part| part.parse::<u8>().ok())
+            .collect::<Vec<_>>();
+        if time_parts.len() < 2 {
+            continue;
+        }
+        let mut hour = time_parts[0];
+        let minute = time_parts[1];
+        let second = *time_parts.get(2).unwrap_or(&0);
+        if meridiem.eq_ignore_ascii_case("PM") && hour < 12 {
+            hour += 12;
+        }
+        if meridiem.eq_ignore_ascii_case("AM") && hour == 12 {
+            hour = 0;
+        }
+        if meridiem == KO_PM && hour < 12 {
+            hour += 12;
+        }
+        if meridiem == KO_AM && hour == 12 {
+            hour = 0;
+        }
+
+        return Some((
+            format!("{year:04}-{month:02}-{day:02}"),
+            Some(format!("{hour:02}:{minute:02}:{second:02}")),
+        ));
+    }
+
+    None
+}
+
+#[allow(dead_code)]
+fn build_youtube_items_legacy(path: &Path, name: &str, size: u64, modified_ms: u128) -> Vec<ArchiveItem> {
     let source_path = archive_absolute_path(path);
     let text = fs::read_to_string(path).unwrap_or_default();
     let history_kind = youtube_history_kind_from_name(name);
@@ -5111,14 +5328,74 @@ fn load_archive_state_from_db() -> Result<ArchiveState, String> {
 
     let folders = load_scan_folders_from_db(&conn)?;
     let item_count_before_dedupe = items.len();
+    let (items, youtube_repaired) = repair_youtube_takeout_items(items);
     let items = dedupe_exact_archive_records(items);
     let state = ArchiveState { folders, items };
 
-    if state.items.len() != item_count_before_dedupe {
+    if youtube_repaired || state.items.len() != item_count_before_dedupe {
         save_archive_state_to_db(&state)?;
     }
 
     Ok(state)
+}
+
+fn repair_youtube_takeout_items(items: Vec<ArchiveItem>) -> (Vec<ArchiveItem>, bool) {
+    let youtube_sources = items
+        .iter()
+        .filter(|item| youtube_history_kind_from_source_path(&item.source_path).is_some())
+        .map(|item| item.source_path.clone())
+        .collect::<BTreeSet<_>>();
+
+    if youtube_sources.is_empty() {
+        return (items, false);
+    }
+
+    let mut replacements = BTreeMap::new();
+    for source_path in youtube_sources {
+        let path = PathBuf::from(&source_path);
+        if !path.exists() || !path.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
+            continue;
+        };
+        let metadata = fs::metadata(&path).ok();
+        let size = metadata.as_ref().map(|metadata| metadata.len()).unwrap_or(0);
+        let modified_ms = metadata
+            .and_then(|metadata| metadata.modified().ok())
+            .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
+            .map(|duration| duration.as_millis())
+            .unwrap_or(0);
+        let parsed = build_youtube_items(&path, name, size, modified_ms);
+        if !parsed.is_empty() {
+            replacements.insert(source_path, parsed);
+        }
+    }
+
+    if replacements.is_empty() {
+        return (items, false);
+    }
+
+    let mut repaired = Vec::new();
+    let mut inserted_sources = BTreeSet::new();
+    for item in items {
+        if let Some(parsed) = replacements.get(&item.source_path) {
+            if inserted_sources.insert(item.source_path.clone()) {
+                repaired.extend(parsed.iter().cloned());
+            }
+        } else {
+            repaired.push(item);
+        }
+    }
+
+    (dedupe_exact_archive_records(repaired), true)
+}
+
+fn youtube_history_kind_from_source_path(source_path: &str) -> Option<&'static str> {
+    Path::new(source_path)
+        .file_name()
+        .and_then(|value| value.to_str())
+        .and_then(youtube_history_kind_from_name)
 }
 
 fn save_archive_state_to_db(state: &ArchiveState) -> Result<(), String> {
@@ -5347,6 +5624,7 @@ fn file_type_for_item(item: &ArchiveItem) -> &'static str {
         "music" => "music",
         "calendar" => "calendar",
         "location" => "location",
+        "youtube" => "youtube",
         _ => "unknown",
     }
 }
@@ -5361,6 +5639,7 @@ fn mime_type_for_item(item: &ArchiveItem) -> Option<&'static str> {
         "chat" | "text" => Some("text/plain"),
         "calendar" => Some("text/calendar"),
         "location" => Some("application/json"),
+        "youtube" => Some("text/html"),
         _ => None,
     }
 }
@@ -5550,7 +5829,7 @@ mod tests {
         extract_google_timeline_points, extract_month_from_name, extract_plain_text_chat_messages,
         extract_quicktime_creation_date, find_file_named_under_dir, get_day_location_map_sync,
         get_diary_day_content_sync, looks_like_google_timeline_json, normalize_diary_patterns,
-        process_archive_file, quicktime_seconds_to_date, scan_files_sync,
+        process_archive_file, quicktime_seconds_to_date, repair_youtube_takeout_items, scan_files_sync,
         search_archive_items_sync, should_ignore_file, split_monthly_diary_text, ArchiveItem,
     };
     use std::collections::BTreeMap;
@@ -6007,6 +6286,108 @@ hello
         assert!(search_items[0].name.contains("스펙 쌓기"));
         assert!(search_items[0].excerpt.as_deref().unwrap_or_default().contains("time=12:52:11"));
         assert!(search_items[0].excerpt.as_deref().unwrap_or_default().contains("youtube_search_history"));
+    }
+
+    #[test]
+    fn scans_korean_youtube_takeout_html_cards() {
+        let watch_path = std::env::temp_dir().join("watch-history.html");
+        let search_path = std::env::temp_dir().join("search-history.html");
+        std::fs::write(
+            &watch_path,
+            r#"
+            <div class="outer-cell">
+              <div class="content-cell">
+                YouTube<br>
+                <a href="https://www.youtube.com/watch?v=abc">목마사지와 뇌졸중 #ebs건강</a> 을(를) 시청했습니다.<br>
+                <a href="https://www.youtube.com/channel/test">EBS 건강</a><br>
+                2026. 5. 21. 오전 11:17:12 KST<br>
+                제품: YouTube
+              </div>
+            </div>
+            "#,
+        )
+        .unwrap();
+        std::fs::write(
+            &search_path,
+            r#"
+            <div class="outer-cell">
+              <div class="content-cell">
+                YouTube<br>
+                <a href="https://www.youtube.com/results?search_query=test">영듀</a> 을(를) 검색했습니다.<br>
+                2026. 5. 21. 오후 12:52:11 KST<br>
+                제품: YouTube
+              </div>
+            </div>
+            "#,
+        )
+        .unwrap();
+
+        let watch_items = build_youtube_items(&watch_path, "watch-history.html", 100, 0);
+        let search_items = build_youtube_items(&search_path, "search-history.html", 100, 0);
+        let _ = std::fs::remove_file(&watch_path);
+        let _ = std::fs::remove_file(&search_path);
+
+        assert_eq!(watch_items.len(), 1);
+        assert_eq!(watch_items[0].kind, "youtube");
+        assert_eq!(watch_items[0].date, "2026-05-21");
+        assert!(watch_items[0].excerpt.as_deref().unwrap_or_default().contains("youtube_watch_history"));
+        assert!(watch_items[0].excerpt.as_deref().unwrap_or_default().contains("channel="));
+
+        assert_eq!(search_items.len(), 1);
+        assert_eq!(search_items[0].date, "2026-05-21");
+        assert_eq!(search_items[0].kind, "youtube");
+        assert!(search_items[0].excerpt.as_deref().unwrap_or_default().contains("time=12:52:11"));
+        assert!(search_items[0].excerpt.as_deref().unwrap_or_default().contains("youtube_search_history"));
+    }
+
+    #[test]
+    fn repairs_existing_youtube_takeout_source_records_on_load() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "lifeline-youtube-repair-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let watch_path = temp_dir.join("watch-history.html");
+        std::fs::write(
+            &watch_path,
+            r#"
+            <div class="outer-cell">
+              <div class="content-cell">
+                YouTube<br>
+                <a href="https://www.youtube.com/watch?v=abc">복구 테스트 영상</a> 을(를) 시청했습니다.<br>
+                <a href="https://www.youtube.com/channel/test">복구 채널</a><br>
+                2026. 5. 21. 오전 10:10:10 KST<br>
+                제품: YouTube
+              </div>
+            </div>
+            "#,
+        )
+        .unwrap();
+        let source_path = watch_path.to_string_lossy().to_string();
+        let old_item = ArchiveItem {
+            name: "2026-05-21 chat - watch-history.html".to_string(),
+            path: format!("{source_path}#chat-2026-05-21"),
+            source_path: source_path.clone(),
+            kind: "chat".to_string(),
+            date: "2026-05-21".to_string(),
+            size: 100,
+            modified_ms: 0,
+            page: None,
+            excerpt: Some("1 chat messages found on this date.".to_string()),
+        };
+
+        let (repaired, changed) = repair_youtube_takeout_items(vec![old_item]);
+        let _ = std::fs::remove_file(&watch_path);
+        let _ = std::fs::remove_dir_all(&temp_dir);
+
+        assert!(changed);
+        assert_eq!(repaired.len(), 1);
+        assert_eq!(repaired[0].kind, "youtube");
+        assert!(repaired[0].excerpt.as_deref().unwrap_or_default().contains("youtube_watch_history"));
+        assert!(repaired[0].name.contains("복구 테스트 영상"));
     }
 
     #[test]
