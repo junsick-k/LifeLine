@@ -403,6 +403,7 @@ type DateFilterMode = "all" | "this-year" | "recent-year" | "year" | "month" | "
 
 type ArchiveFilter = {
   kind: ArchiveKind | "all";
+  detailTarget: string;
   dateMode: DateFilterMode;
   year: string;
   month: string;
@@ -410,6 +411,13 @@ type ArchiveFilter = {
   endDate: string;
   searchQuery: string;
   searchItemPaths: string[];
+};
+
+type FilterDetailTargetOption = {
+  key: string;
+  label: string;
+  platform: "kakao" | "discord";
+  count: number;
 };
 
 type LifeProfile = {
@@ -801,6 +809,7 @@ const RECORD_ICON_REGISTRY: Record<
 
 const EMPTY_FILTER: ArchiveFilter = {
   kind: "all",
+  detailTarget: "",
   dateMode: "all",
   year: "",
   month: "",
@@ -1183,6 +1192,7 @@ function App() {
     };
   }, [isPathPanelOpen]);
 
+  const filterDetailTargets = useMemo(() => buildFilterDetailTargetOptions(items), [items]);
   const visibleItems = useMemo(() => applyArchiveFilter(items, filter), [filter, items]);
 
   useEffect(() => {
@@ -2576,6 +2586,7 @@ function App() {
         <FilterPanel
           filter={filter}
           itemCount={visibleItems.length}
+          detailTargetOptions={filterDetailTargets}
           searchQuery={searchQuery}
           searchHits={searchHits}
           searchItems={visibleItems}
@@ -4105,6 +4116,7 @@ function DeleteConfirmModal({
 function FilterPanel({
   filter,
   itemCount,
+  detailTargetOptions,
   searchQuery,
   searchHits,
   searchItems,
@@ -4119,6 +4131,7 @@ function FilterPanel({
 }: {
   filter: ArchiveFilter;
   itemCount: number;
+  detailTargetOptions: FilterDetailTargetOption[];
   searchQuery: string;
   searchHits: ArchiveSearchHit[];
   searchItems: ArchiveItem[];
@@ -4136,6 +4149,11 @@ function FilterPanel({
     () => groupSearchHitsByDate(searchHits, itemByPath),
     [itemByPath, searchHits]
   );
+  const availableDetailTargets = useMemo(
+    () => getAvailableFilterDetailTargets(filter.kind, detailTargetOptions),
+    [detailTargetOptions, filter.kind]
+  );
+  const activeDetailTarget = detailTargetOptions.find((option) => option.key === filter.detailTarget);
 
   function updateFilter(partial: Partial<ArchiveFilter>) {
     onChange({ ...filter, ...partial });
@@ -4170,7 +4188,7 @@ function FilterPanel({
             <span className="select-shell">
               <select
                 value={filter.kind}
-                onChange={(event) => updateFilter({ kind: event.target.value as ArchiveKind | "all" })}
+                onChange={(event) => updateFilter({ kind: event.target.value as ArchiveKind | "all", detailTarget: "" })}
               >
                 <option value="all">전체</option>
                 <option value="photo">사진</option>
@@ -4203,6 +4221,28 @@ function FilterPanel({
               </select>
             </span>
           </label>
+
+          {availableDetailTargets.length > 0 ? (
+            <label className="filter-field">
+              <span>세부 대상</span>
+              <span className="select-shell">
+                <select
+                  value={filter.detailTarget}
+                  onChange={(event) => updateFilter({ detailTarget: event.target.value })}
+                >
+                  <option value="">
+                    {filter.kind === "chat" ? "전체 채팅" : "전체 대화 대상"}
+                  </option>
+                  {availableDetailTargets.map((target) => (
+                    <option value={target.key} key={target.key}>
+                      {target.platform === "kakao" ? "카카오톡 · " : "디스코드 · "}
+                      {target.label} ({target.count.toLocaleString()}개)
+                    </option>
+                  ))}
+                </select>
+              </span>
+            </label>
+          ) : null}
 
           {filter.dateMode === "year" ? (
             <label className="filter-field">
@@ -4261,6 +4301,11 @@ function FilterPanel({
                   : `${searchGroups.length.toLocaleString()}개 날짜 발견`}
             </span>
           </div>
+          {filter.kind !== "all" || filter.detailTarget || filter.searchQuery ? (
+            <p className="filter-active-summary">
+              {summarizeActiveFilter(filter, activeDetailTarget, itemCount)}
+            </p>
+          ) : null}
           {searchError ? <p>{searchError}</p> : null}
           <div className="tool-result-list">
             {searchGroups.slice(0, 30).map((group) => {
@@ -7225,12 +7270,78 @@ function applyArchiveFilter(items: ArchiveItem[], filter: ArchiveFilter) {
 
   return items.filter((item) => {
     if (filter.kind !== "all" && item.kind !== filter.kind) return false;
+    if (filter.detailTarget && getFilterDetailTargetKey(item) !== filter.detailTarget) return false;
     if (filter.searchQuery && !searchPathSet.has(item.path)) return false;
     if (item.date === "unknown") return !range.start && !range.end;
     if (range.start && item.date < range.start) return false;
     if (range.end && item.date > range.end) return false;
     return true;
   });
+}
+
+function buildFilterDetailTargetOptions(items: ArchiveItem[]): FilterDetailTargetOption[] {
+  const groups = new Map<string, FilterDetailTargetOption>();
+
+  items.forEach((item) => {
+    const target = getFilterDetailTarget(item);
+    if (!target) return;
+
+    const existing = groups.get(target.key);
+    if (existing) {
+      groups.set(target.key, { ...existing, count: existing.count + 1 });
+    } else {
+      groups.set(target.key, { ...target, count: 1 });
+    }
+  });
+
+  return [...groups.values()].sort((left, right) => {
+    if (left.platform !== right.platform) return left.platform === "kakao" ? -1 : 1;
+    if (right.count !== left.count) return right.count - left.count;
+    return left.label.localeCompare(right.label, "ko");
+  });
+}
+
+function getAvailableFilterDetailTargets(kind: ArchiveKind | "all", options: FilterDetailTargetOption[]) {
+  if (kind !== "all" && kind !== "chat") return [];
+  return options;
+}
+
+function getFilterDetailTargetKey(item: ArchiveItem) {
+  return getFilterDetailTarget(item)?.key ?? "";
+}
+
+function getFilterDetailTarget(item: ArchiveItem): Omit<FilterDetailTargetOption, "count"> | null {
+  if (item.kind !== "chat") return null;
+
+  if (isKakaoTalkRecord(item)) {
+    const label = extractKakaoTalkRoomName(item) || cleanSourceName(getSourceFileName(item)) || "카카오톡 대화";
+    return {
+      key: `kakao:${normalizeFilterDetailTargetLabel(label)}`,
+      label,
+      platform: "kakao"
+    };
+  }
+
+  const label = extractDiscordChatName(item) || cleanSourceName(getSourceFileName(item)) || "Discord 대화";
+  return {
+    key: `discord:${normalizeFilterDetailTargetLabel(label)}`,
+    label: looksLikeDiscordRoomName(label) ? label : `${label}님과의 대화`,
+    platform: "discord"
+  };
+}
+
+function normalizeFilterDetailTargetLabel(value: string) {
+  return value.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+function summarizeActiveFilter(filter: ArchiveFilter, target: FilterDetailTargetOption | undefined, itemCount: number) {
+  const parts = [
+    filter.kind !== "all" ? KIND_LABEL[filter.kind] : null,
+    target ? `${target.platform === "kakao" ? "카카오톡" : "디스코드"} · ${target.label}` : null,
+    filter.searchQuery ? `"${filter.searchQuery}"` : null
+  ].filter(Boolean);
+
+  return `${parts.length > 0 ? parts.join(" · ") : "전체 기록"} · 총 ${itemCount.toLocaleString()}개의 기록이 표시됩니다.`;
 }
 
 function getTodayMemories(items: ArchiveItem[]) {
@@ -7686,7 +7797,10 @@ function toDateInputValue(date: Date) {
 }
 
 function getActiveFilterCount(filter: ArchiveFilter) {
-  return Number(filter.kind !== "all") + Number(filter.dateMode !== "all") + Number(Boolean(filter.searchQuery));
+  return Number(filter.kind !== "all")
+    + Number(Boolean(filter.detailTarget))
+    + Number(filter.dateMode !== "all")
+    + Number(Boolean(filter.searchQuery));
 }
 
 function loadLifeProfile(): LifeProfile | null {

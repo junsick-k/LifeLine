@@ -1481,6 +1481,16 @@ h2 {
   color: rgba(239, 247, 232, 0.56);
 }
 
+.filter-active-summary {
+  border: 1px solid rgba(228, 179, 99, 0.12);
+  border-radius: 16px;
+  padding: 10px 12px;
+  background: rgba(228, 179, 99, 0.055);
+  color: rgba(248, 232, 198, 0.7) !important;
+  font-size: 0.78rem;
+  font-weight: 850;
+}
+
 .filter-search-results .tool-result-list {
   max-height: 280px;
 }
