@@ -617,13 +617,7 @@ h2 {
 }
 
 .path-toggle small {
-  overflow: hidden;
-  max-width: 138px;
-  margin-top: 2px;
-  color: rgba(239, 247, 232, 0.48);
-  font-size: 0.68rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: none;
 }
 
 .path-panel {
@@ -815,6 +809,67 @@ h2 {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
   margin-top: 20px;
+}
+
+.settings-accordion {
+  display: grid;
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.settings-accordion-section {
+  border: 1px solid rgba(228, 179, 99, 0.12);
+  border-radius: 24px;
+  background:
+    radial-gradient(circle at 8% 0%, rgba(228, 179, 99, 0.08), transparent 18rem),
+    rgba(255, 255, 255, 0.028);
+  overflow: hidden;
+}
+
+.settings-accordion-section summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 18px;
+  color: #f8e8c6;
+  cursor: pointer;
+  list-style: none;
+}
+
+.settings-accordion-section summary::-webkit-details-marker {
+  display: none;
+}
+
+.settings-accordion-section summary span {
+  font-size: 0.98rem;
+  font-weight: 950;
+}
+
+.settings-accordion-section summary small {
+  color: rgba(239, 247, 232, 0.46);
+  font-size: 0.72rem;
+  line-height: 1.4;
+  text-align: right;
+}
+
+.settings-accordion-section summary::before {
+  color: rgba(228, 179, 99, 0.74);
+  content: "▶";
+  font-size: 0.66rem;
+  transition: transform 180ms ease;
+}
+
+.settings-accordion-section[open] summary::before {
+  transform: rotate(90deg);
+}
+
+.settings-accordion-body {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  padding: 0 16px 16px;
+  animation: settingsSectionIn 180ms ease both;
 }
 
 .tool-card {
@@ -7504,6 +7559,18 @@ h2 {
   }
 }
 
+@keyframes settingsSectionIn {
+  0% {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 @keyframes previewLoading {
   0% {
     background-position: 0% 50%;
@@ -7744,6 +7811,10 @@ h2 {
   }
 
   .settings-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .settings-accordion-body {
     grid-template-columns: 1fr;
   }
 

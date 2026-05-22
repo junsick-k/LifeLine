@@ -2478,7 +2478,7 @@ function App() {
       <header className="topbar">
         <div className="topbar-brand">
           <p className="kicker">LifeLine</p>
-          <h1>개인 생애 아카이브</h1>
+          <h1>{profile?.name?.trim() ? `${profile.name.trim()}의 생애 아카이브` : "개인 생애 아카이브"}</h1>
           <p className="topbar-subtitle">사진, 일기, 채팅, 영상을 날짜별로 정리합니다.</p>
         </div>
 
@@ -2489,7 +2489,6 @@ function App() {
             onClick={() => setIsPathPanelOpen((isOpen) => !isOpen)}
           >
             <span>경로 설정</span>
-            <small>{summarizePath(scanPath)}</small>
           </button>
 
           {isPathPanelOpen ? (
@@ -2698,7 +2697,7 @@ function App() {
         ) : (
           <>
             <div className="timeline-meta">
-              <span>{renderModeLabel(mode, selectedYear, selectedMonth)}</span>
+              {mode === "year" ? null : <span>{renderModeLabel(mode, selectedYear, selectedMonth)}</span>}
               <div className="life-view-switch" data-active-mode={lifeViewMode} aria-label="생애 보기 모드">
                 <button
                   type="button"
@@ -4245,7 +4244,10 @@ function SettingsPanel({
           </button>
         </div>
 
-        <div className="settings-grid">
+        <div className="settings-accordion">
+          <details className="settings-accordion-section">
+            <summary><span>데이터 관리</span><small>백업, 복원, 초기화</small></summary>
+            <div className="settings-accordion-body">
           <section className="tool-card">
             <strong>백업 / 복원</strong>
             <p>DB에 저장된 기록과 설정을 JSON 백업으로 내보내거나 되돌립니다.</p>
@@ -4265,6 +4267,12 @@ function SettingsPanel({
             </div>
           </section>
 
+            </div>
+          </details>
+
+          <details className="settings-accordion-section">
+            <summary><span>기본 설정</span><small>인트로, 사운드, 움직임, 일기 패턴</small></summary>
+            <div className="settings-accordion-body">
           <section className="tool-card">
             <strong>설정</strong>
             <label className="tool-check">
@@ -4378,6 +4386,12 @@ function SettingsPanel({
             </div>
           </section>
 
+            </div>
+          </details>
+
+          <details className="settings-accordion-section">
+            <summary><span>기록 관리</span><small>중복, 제거 복구, 태그, 스캔 로그</small></summary>
+            <div className="settings-accordion-body">
           <section className="tool-card">
             <strong>중복 의심</strong>
             <p>파일명과 용량이 같은 기록을 묶었습니다.</p>
@@ -4481,6 +4495,12 @@ function SettingsPanel({
             </div>
           </section>
 
+            </div>
+          </details>
+
+          <details className="settings-accordion-section">
+            <summary><span>지원 형식 / 파일 직접 추가</span><small>형식별 파일 추가와 최신화 상태</small></summary>
+            <div className="settings-accordion-body">
           <section className="tool-card tool-card-wide">
             <strong>지원 형식 / 파일 직접 추가</strong>
             <p>파일을 직접 추가하고, 각 종류별로 어디까지 넣었는지도 함께 확인합니다.</p>
@@ -4531,6 +4551,8 @@ function SettingsPanel({
             </div>
           </section>
 
+            </div>
+          </details>
         </div>
         {activeGuide ? (
           <ImportGuideModal guide={activeGuide} onClose={() => setActiveGuideId(null)} />
