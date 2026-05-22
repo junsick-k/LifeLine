@@ -3228,6 +3228,22 @@ function LifeMapView({
         <span>Birth</span>
         <strong>생애 지도</strong>
         <div className="life-map-controls">
+          <label className="life-map-milestone-toggle">
+            <input
+              type="checkbox"
+              checked={showMilestones}
+              onChange={(event) => onToggleMilestones(event.target.checked)}
+            />
+            <span>생애 이정표</span>
+          </label>
+          <label className="life-map-milestone-toggle">
+            <input
+              type="checkbox"
+              checked={showLifeRange}
+              onChange={(event) => onToggleLifeRange(event.target.checked)}
+            />
+            <span>생애 범위</span>
+          </label>
           <button
             type="button"
             className="life-map-options-toggle"
@@ -3241,11 +3257,7 @@ function LifeMapView({
       {isLifeMapOptionsOpen ? (
         <LifeMapOptionsPanel
           birthDate={birthDate}
-          showMilestones={showMilestones}
-          showLifeRange={showLifeRange}
           lifeRangeTargetAge={lifeRangeTargetAge}
-          onToggleMilestones={onToggleMilestones}
-          onToggleLifeRange={onToggleLifeRange}
           onUpdateLifeRangeTargetAge={onUpdateLifeRangeTargetAge}
           onOpenMilestoneManager={() => {
             setIsLifeMapOptionsOpen(false);
@@ -3422,21 +3434,13 @@ const EMPTY_LIFE_MAP_MILESTONE_FORM: LifeMapMilestoneForm = {
 
 function LifeMapOptionsPanel({
   birthDate,
-  showMilestones,
-  showLifeRange,
   lifeRangeTargetAge,
-  onToggleMilestones,
-  onToggleLifeRange,
   onUpdateLifeRangeTargetAge,
   onOpenMilestoneManager,
   onClose
 }: {
   birthDate: string | null;
-  showMilestones: boolean;
-  showLifeRange: boolean;
   lifeRangeTargetAge: number;
-  onToggleMilestones: (enabled: boolean) => void;
-  onToggleLifeRange: (enabled: boolean) => void;
   onUpdateLifeRangeTargetAge: (targetAge: number) => void;
   onOpenMilestoneManager: () => void;
   onClose: () => void;
@@ -3501,16 +3505,8 @@ function LifeMapOptionsPanel({
         <div className="life-map-options-group">
           <div>
             <strong>생애 이정표</strong>
-            <p>나이와 생애 단계 기준점을 생애지도 위에 은은하게 표시합니다.</p>
+            <p>표시할 기준점을 추가하거나 실제 생애 흐름에 맞게 조정합니다.</p>
           </div>
-          <label className="life-map-milestone-toggle">
-            <input
-              type="checkbox"
-              checked={showMilestones}
-              onChange={(event) => onToggleMilestones(event.target.checked)}
-            />
-            <span>생애 이정표 보기</span>
-          </label>
           <button type="button" className="life-map-milestone-manage" onClick={onOpenMilestoneManager}>
             이정표 관리
           </button>
@@ -3519,16 +3515,8 @@ function LifeMapOptionsPanel({
         <div className="life-map-options-group">
           <div>
             <strong>생애 범위</strong>
-            <p>태어난 날부터 현재, 그리고 설정한 기준 나이까지의 흐름을 배경선으로 표시합니다.</p>
+            <p>생애 범위를 볼 때 기준이 되는 나이를 설정합니다.</p>
           </div>
-          <label className="life-map-milestone-toggle">
-            <input
-              type="checkbox"
-              checked={showLifeRange}
-              onChange={(event) => onToggleLifeRange(event.target.checked)}
-            />
-            <span>생애 범위 보기</span>
-          </label>
           <label className="life-map-range-age-row">
             <span>생애 범위 기준 나이</span>
             <input
