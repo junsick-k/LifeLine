@@ -1040,6 +1040,7 @@ fn forced_kind_extensions(kind: &str) -> &'static [&'static str] {
         "location" => &["json"],
         "diary" => &["pdf", "txt", "json"],
         "chat" => &["html", "htm", "txt", "csv"],
+        "youtube" => &["html", "htm"],
         "calendar" => &["ics"],
         "text" => &["txt"],
         "other" | "unknown" => &["txt", "pdf", "json", "html", "htm", "csv"],
@@ -1082,6 +1083,10 @@ fn process_archive_file(
 
     if kind == "chat" {
         return Ok(build_chat_items(path, &name, metadata.len(), modified_ms));
+    }
+
+    if kind == "youtube" {
+        return Ok(build_youtube_items(path, &name, metadata.len(), modified_ms));
     }
 
     if kind == "calendar" {
@@ -1145,6 +1150,7 @@ fn process_archive_file_as_kind(
             diary_cache,
         )),
         "chat" => Ok(build_chat_items(path, &name, metadata.len(), modified_ms)),
+        "youtube" => Ok(build_youtube_items(path, &name, metadata.len(), modified_ms)),
         "calendar" => Ok(build_calendar_items(
             path,
             &name,
@@ -1760,6 +1766,259 @@ fn build_chat_items(path: &Path, name: &str, size: u64, modified_ms: u128) -> Ve
             excerpt: Some(format!("{count} chat messages found on this date.")),
         })
         .collect()
+}
+
+fn build_youtube_items(path: &Path, name: &str, size: u64, modified_ms: u128) -> Vec<ArchiveItem> {
+    let source_path = archive_absolute_path(path);
+    let text = fs::read_to_string(path).unwrap_or_default();
+    let history_kind = youtube_history_kind_from_name(name);
+    let blocks = split_youtube_activity_blocks(&text);
+    let mut items = Vec::new();
+
+    for (index, block) in blocks.iter().enumerate() {
+        let clean_text = clean_html_text(block);
+        if !looks_like_youtube_takeout_entry(&clean_text) {
+            continue;
+        }
+
+        let Some((date, time)) = parse_youtube_kst_datetime(&clean_text) else {
+            continue;
+        };
+
+        let anchors = extract_html_links(block);
+        let action = detect_youtube_action(history_kind, &clean_text);
+        let (title, channel, url) = if action == "search" {
+            let query = extract_youtube_search_query(&clean_text)
+                .or_else(|| anchors.first().map(|entry| entry.1.clone()))
+                .unwrap_or_else(|| "YouTube 검색".to_string());
+            let search_url = anchors.first().map(|entry| entry.0.clone()).unwrap_or_default();
+            (query, None, search_url)
+        } else {
+            let title = anchors
+                .first()
+                .map(|entry| entry.1.clone())
+                .or_else(|| extract_youtube_watch_title(&clean_text))
+                .unwrap_or_else(|| "YouTube 시청".to_string());
+            let channel = anchors.get(1).map(|entry| entry.1.clone());
+            let video_url = anchors.first().map(|entry| entry.0.clone()).unwrap_or_default();
+            (title, channel, video_url)
+        };
+
+        let name_prefix = if action == "search" {
+            "youtube search"
+        } else {
+            "youtube watch"
+        };
+        let display_title = if action == "search" {
+            format!("{title} 검색")
+        } else {
+            title.clone()
+        };
+        let mut excerpt_parts = vec![
+            format!(
+                "{}",
+                if action == "search" {
+                    "youtube_search_history"
+                } else {
+                    "youtube_watch_history"
+                }
+            ),
+            format!("time={}", time.clone().unwrap_or_default()),
+            format!("title={title}"),
+        ];
+        if let Some(channel_name) = channel.as_deref().filter(|value| !value.trim().is_empty()) {
+            excerpt_parts.push(format!("channel={channel_name}"));
+        }
+        if !url.trim().is_empty() {
+            excerpt_parts.push(format!("url={url}"));
+        }
+
+        items.push(ArchiveItem {
+            name: format!("{date} {name_prefix} - {display_title}"),
+            path: format!("{source_path}#youtube-{action}-{date}-{index}"),
+            source_path: source_path.clone(),
+            kind: "youtube".to_string(),
+            date,
+            size,
+            modified_ms,
+            page: Some(index + 1),
+            excerpt: Some(excerpt_parts.join(" | ")),
+        });
+    }
+
+    dedupe_exact_archive_records(items)
+}
+
+fn youtube_history_kind_from_name(name: &str) -> Option<&'static str> {
+    let normalized_name = name.to_ascii_lowercase();
+    if normalized_name.contains("search-history") {
+        Some("search")
+    } else if normalized_name.contains("watch-history") {
+        Some("watch")
+    } else {
+        None
+    }
+}
+
+fn looks_like_youtube_takeout_html(path: &Path, name: &str, text: &str) -> bool {
+    let Some(history_kind) = youtube_history_kind_from_name(name) else {
+        return false;
+    };
+    let normalized_path = path.to_string_lossy().to_lowercase();
+    let clean_text = clean_html_text(text);
+    let has_youtube_marker = clean_text.contains("YouTube") || normalized_path.contains("youtube");
+    let has_action = match history_kind {
+        "search" => clean_text.contains("검색했습니다") || clean_text.contains("searched for"),
+        "watch" => clean_text.contains("시청했습니다") || clean_text.contains("watched"),
+        _ => false,
+    };
+
+    has_youtube_marker && (has_action || clean_text.contains("제품: YouTube") || clean_text.contains("Product: YouTube"))
+}
+
+fn split_youtube_activity_blocks(text: &str) -> Vec<String> {
+    let marker = "content-cell";
+    if text.contains(marker) {
+        return text
+            .split(marker)
+            .skip(1)
+            .map(|part| part.to_string())
+            .collect();
+    }
+
+    text.split("outer-cell")
+        .skip(1)
+        .map(|part| part.to_string())
+        .collect()
+}
+
+fn looks_like_youtube_takeout_entry(clean_text: &str) -> bool {
+    clean_text.contains("YouTube")
+        && clean_text.contains("KST")
+        && (clean_text.contains("검색했습니다")
+            || clean_text.contains("시청했습니다")
+            || clean_text.contains("searched for")
+            || clean_text.contains("watched")
+            || clean_text.contains("제품: YouTube")
+            || clean_text.contains("Product: YouTube"))
+}
+
+fn detect_youtube_action(file_kind: Option<&str>, clean_text: &str) -> &'static str {
+    if file_kind == Some("search") || clean_text.contains("검색했습니다") || clean_text.contains("searched for") {
+        "search"
+    } else {
+        "watch"
+    }
+}
+
+fn extract_youtube_search_query(clean_text: &str) -> Option<String> {
+    let mut cursor = 0;
+    while let Some(start_offset) = clean_text[cursor..].find('"') {
+        let start = cursor + start_offset;
+        let Some(end_offset) = clean_text[start + 1..].find('"') else {
+            break;
+        };
+        let end = start + 1 + end_offset;
+        let value = clean_text[start + 1..end].trim();
+        let rest = &clean_text[end + 1..];
+        if !value.is_empty()
+            && !value.eq_ignore_ascii_case("youtube")
+            && (rest.contains("검색했습니다") || rest.contains("searched for"))
+        {
+            return Some(value.to_string());
+        }
+        cursor = end + 1;
+    }
+
+    clean_text
+        .split("를 검색했습니다")
+        .next()
+        .and_then(|prefix| prefix.split("YouTube").last())
+        .map(|value| value.trim().trim_matches('"').to_string())
+        .filter(|value| !value.is_empty())
+}
+
+fn extract_youtube_watch_title(clean_text: &str) -> Option<String> {
+    clean_text
+        .split("시청했습니다")
+        .next()
+        .and_then(|prefix| prefix.split("YouTube").last())
+        .map(|value| value.trim().trim_matches('"').to_string())
+        .filter(|value| !value.is_empty())
+}
+
+fn parse_youtube_kst_datetime(clean_text: &str) -> Option<(String, Option<String>)> {
+    let tokens = clean_text.split_whitespace().collect::<Vec<_>>();
+
+    for index in 0..tokens.len().saturating_sub(5) {
+        if tokens.get(index + 5).copied() != Some("KST") {
+            continue;
+        }
+
+        let year = tokens[index].trim_end_matches('.').parse::<u16>().ok()?;
+        let month = tokens[index + 1].trim_end_matches('.').parse::<u8>().ok()?;
+        let day = tokens[index + 2].trim_end_matches('.').parse::<u8>().ok()?;
+        let meridiem = tokens[index + 3];
+        let time_parts = tokens[index + 4]
+            .split(':')
+            .filter_map(|part| part.parse::<u8>().ok())
+            .collect::<Vec<_>>();
+        if time_parts.len() < 2 {
+            continue;
+        }
+        let mut hour = time_parts[0];
+        let minute = time_parts[1];
+        let second = *time_parts.get(2).unwrap_or(&0);
+        if meridiem == "오후" && hour < 12 {
+            hour += 12;
+        }
+        if meridiem == "오전" && hour == 12 {
+            hour = 0;
+        }
+
+        return Some((
+            format!("{year:04}-{month:02}-{day:02}"),
+            Some(format!("{hour:02}:{minute:02}:{second:02}")),
+        ));
+    }
+
+    None
+}
+
+fn extract_html_links(block: &str) -> Vec<(String, String)> {
+    let mut links = Vec::new();
+    let mut cursor = 0;
+
+    while let Some(anchor_start_offset) = block[cursor..].find("<a") {
+        let anchor_start = cursor + anchor_start_offset;
+        let Some(tag_end_offset) = block[anchor_start..].find('>') else {
+            break;
+        };
+        let tag_end = anchor_start + tag_end_offset;
+        let tag = &block[anchor_start..=tag_end];
+        let href = extract_html_attribute(tag, "href").unwrap_or_default();
+        let Some(anchor_end_offset) = block[tag_end + 1..].find("</a>") else {
+            cursor = tag_end + 1;
+            continue;
+        };
+        let anchor_end = tag_end + 1 + anchor_end_offset;
+        let label = clean_html_text(&block[tag_end + 1..anchor_end]);
+
+        if !label.trim().is_empty() {
+            links.push((decode_basic_html_entities(&href), label));
+        }
+
+        cursor = anchor_end + "</a>".len();
+    }
+
+    links
+}
+
+fn extract_html_attribute(tag: &str, attribute: &str) -> Option<String> {
+    let needle = format!("{attribute}=\"");
+    let start = tag.find(&needle)? + needle.len();
+    let end = tag[start..].find('"')?;
+    Some(tag[start..start + end].to_string())
 }
 
 fn chat_display_name(path: &Path, name: &str, text: &str) -> String {
@@ -3500,7 +3759,16 @@ fn classify_file(path: &Path, diary_patterns: &[String]) -> Option<String> {
                 "unknown"
             }
         }
-        "html" | "htm" | "csv" => "chat",
+        "html" | "htm" => {
+            let prefix = read_file_prefix(path, 512 * 1024).unwrap_or_default();
+            let text = String::from_utf8_lossy(&prefix);
+            if looks_like_youtube_takeout_html(path, name, &text) {
+                "youtube"
+            } else {
+                "chat"
+            }
+        }
+        "csv" => "chat",
         "ics" => "calendar",
         "json" => {
             let text = fs::read_to_string(path).unwrap_or_default();
@@ -5265,7 +5533,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        archive_record_path, build_chat_items, build_json_diary_items,
+        archive_record_path, build_chat_items, build_json_diary_items, build_youtube_items,
         build_month_day_placeholder_items, build_text_diary_items, classify_text_file,
         collect_supported_files, dedupe_chat_items, dedupe_exact_archive_records,
         extract_chat_date_counts, extract_chat_messages_for_date, extract_date_from_korean_title,
@@ -5678,6 +5946,58 @@ hello
 
         assert_eq!(map_data.summary.timeline_point_count, 3);
         assert!(map_data.summary.distance_km.is_some());
+    }
+
+    #[test]
+    fn scans_youtube_takeout_watch_and_search_html() {
+        let watch_path = std::env::temp_dir().join("watch-history.html");
+        let search_path = std::env::temp_dir().join("search-history.html");
+        std::fs::write(
+            &watch_path,
+            r#"
+            <div class="outer-cell">
+              <div class="content-cell">
+                YouTube<br>
+                <a href="https://www.youtube.com/watch?v=abc">EBS 건강 다큐</a><br>
+                <a href="https://www.youtube.com/channel/test">EBS 채널</a><br>
+                2026. 5. 21. 오전 11:17:16 KST<br>
+                제품: YouTube
+              </div>
+            </div>
+            "#,
+        )
+        .unwrap();
+        std::fs::write(
+            &search_path,
+            r#"
+            <div class="outer-cell">
+              <div class="content-cell">
+                YouTube<br>
+                "스펙 쌓기"를 검색했습니다.<br>
+                2026. 5. 21. 오후 12:52:11 KST<br>
+                제품: YouTube
+              </div>
+            </div>
+            "#,
+        )
+        .unwrap();
+
+        let watch_items = build_youtube_items(&watch_path, "watch-history.html", 100, 0);
+        let search_items = build_youtube_items(&search_path, "search-history.html", 100, 0);
+        let _ = std::fs::remove_file(&watch_path);
+        let _ = std::fs::remove_file(&search_path);
+
+        assert_eq!(watch_items.len(), 1);
+        assert_eq!(watch_items[0].kind, "youtube");
+        assert_eq!(watch_items[0].date, "2026-05-21");
+        assert!(watch_items[0].excerpt.as_deref().unwrap_or_default().contains("youtube_watch_history"));
+        assert!(watch_items[0].excerpt.as_deref().unwrap_or_default().contains("channel=EBS 채널"));
+
+        assert_eq!(search_items.len(), 1);
+        assert_eq!(search_items[0].date, "2026-05-21");
+        assert!(search_items[0].name.contains("스펙 쌓기"));
+        assert!(search_items[0].excerpt.as_deref().unwrap_or_default().contains("time=12:52:11"));
+        assert!(search_items[0].excerpt.as_deref().unwrap_or_default().contains("youtube_search_history"));
     }
 
     fn google_geo_uri_array_sample() -> &'static str {

@@ -7060,6 +7060,15 @@ h2 {
   box-shadow: 0 0 22px rgba(132, 154, 220, 0.11);
 }
 
+.record-type-icon[data-icon="youtube"] {
+  color: rgba(255, 195, 175, 0.84);
+  border-color: rgba(255, 138, 112, 0.16);
+  background:
+    radial-gradient(circle at 50% 44%, rgba(255, 138, 112, 0.13), transparent 70%),
+    rgba(255, 138, 112, 0.045);
+  box-shadow: 0 0 20px rgba(255, 138, 112, 0.1);
+}
+
 .record-type-icon[data-icon="photo"],
 .record-type-icon[data-icon="video"] {
   color: rgba(248, 232, 198, 0.84);
