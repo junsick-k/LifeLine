@@ -155,6 +155,7 @@ type AppSettings = {
   motionLevel: MotionLevel;
   lifeMapMilestonesEnabled: boolean;
   lifeMapRangeEnabled: boolean;
+  lifeMapRangeTargetAge: number;
   diaryPatterns: string[];
 };
 
@@ -429,6 +430,7 @@ type LifeMapRange = {
   birthDate: string;
   todayDate: string;
   hundredDate: string;
+  targetAge: number;
   nowPosition: number;
   progressPercent: number;
 };
@@ -560,6 +562,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   motionLevel: "full",
   lifeMapMilestonesEnabled: true,
   lifeMapRangeEnabled: false,
+  lifeMapRangeTargetAge: 100,
   diaryPatterns: DEFAULT_DIARY_PATTERNS
 };
 
@@ -2791,6 +2794,7 @@ function App() {
                 milestoneConfigs={lifeMilestones}
                 showMilestones={settings.lifeMapMilestonesEnabled}
                 showLifeRange={settings.lifeMapRangeEnabled}
+                lifeRangeTargetAge={settings.lifeMapRangeTargetAge}
                 onSelect={selectPoint}
                 onOpenDate={openEventDate}
                 onUpdateMilestones={setLifeMilestones}
@@ -2799,6 +2803,9 @@ function App() {
                 }
                 onToggleLifeRange={(enabled) =>
                   setSettings((currentSettings) => ({ ...currentSettings, lifeMapRangeEnabled: enabled }))
+                }
+                onUpdateLifeRangeTargetAge={(targetAge) =>
+                  setSettings((currentSettings) => ({ ...currentSettings, lifeMapRangeTargetAge: targetAge }))
                 }
               />
             ) : (
@@ -3170,11 +3177,13 @@ function LifeMapView({
   milestoneConfigs,
   showMilestones,
   showLifeRange,
+  lifeRangeTargetAge,
   onSelect,
   onOpenDate,
   onUpdateMilestones,
   onToggleMilestones,
-  onToggleLifeRange
+  onToggleLifeRange,
+  onUpdateLifeRangeTargetAge
 }: {
   points: TimelinePoint[];
   events: LifeEvent[];
@@ -3183,16 +3192,19 @@ function LifeMapView({
   milestoneConfigs: LifeMapMilestoneConfig[];
   showMilestones: boolean;
   showLifeRange: boolean;
+  lifeRangeTargetAge: number;
   onSelect: (point: TimelinePoint) => void;
   onOpenDate: (event: LifeEvent) => void;
   onUpdateMilestones: (milestones: LifeMapMilestoneConfig[]) => void;
   onToggleMilestones: (enabled: boolean) => void;
   onToggleLifeRange: (enabled: boolean) => void;
+  onUpdateLifeRangeTargetAge: (targetAge: number) => void;
 }) {
   const [activeMilestoneId, setActiveMilestoneId] = useState<string | null>(null);
   const [isMilestoneManagerOpen, setIsMilestoneManagerOpen] = useState(false);
+  const [isLifeMapOptionsOpen, setIsLifeMapOptionsOpen] = useState(false);
   const milestones = useMemo(() => buildLifeMapMilestones(birthDate, milestoneConfigs), [birthDate, milestoneConfigs]);
-  const lifeRange = useMemo(() => buildLifeMapRange(birthDate), [birthDate]);
+  const lifeRange = useMemo(() => buildLifeMapRange(birthDate, lifeRangeTargetAge), [birthDate, lifeRangeTargetAge]);
   const shouldShowLifeRange = showLifeRange && Boolean(lifeRange);
   const importantEvents = events
     .filter((event) => isFullDate(event.date) && event.scope !== "minor")
@@ -3216,32 +3228,32 @@ function LifeMapView({
         <span>Birth</span>
         <strong>생애 지도</strong>
         <div className="life-map-controls">
-          <label className="life-map-milestone-toggle">
-            <input
-              type="checkbox"
-              checked={showMilestones}
-              onChange={(event) => onToggleMilestones(event.target.checked)}
-            />
-            <span>생애 이정표</span>
-          </label>
           <button
             type="button"
-            className="life-map-milestone-manage"
-            onClick={() => setIsMilestoneManagerOpen(true)}
+            className="life-map-options-toggle"
+            onClick={() => setIsLifeMapOptionsOpen(true)}
           >
-            이정표 관리
+            생애지도 옵션
           </button>
-          <label className="life-map-milestone-toggle">
-            <input
-              type="checkbox"
-              checked={showLifeRange}
-              onChange={(event) => onToggleLifeRange(event.target.checked)}
-            />
-            <span>생애 범위</span>
-          </label>
           <span>Now</span>
         </div>
       </div>
+      {isLifeMapOptionsOpen ? (
+        <LifeMapOptionsPanel
+          birthDate={birthDate}
+          showMilestones={showMilestones}
+          showLifeRange={showLifeRange}
+          lifeRangeTargetAge={lifeRangeTargetAge}
+          onToggleMilestones={onToggleMilestones}
+          onToggleLifeRange={onToggleLifeRange}
+          onUpdateLifeRangeTargetAge={onUpdateLifeRangeTargetAge}
+          onOpenMilestoneManager={() => {
+            setIsLifeMapOptionsOpen(false);
+            setIsMilestoneManagerOpen(true);
+          }}
+          onClose={() => setIsLifeMapOptionsOpen(false)}
+        />
+      ) : null}
       {isMilestoneManagerOpen ? (
         <LifeMapMilestoneManager
           birthDate={birthDate}
@@ -3277,10 +3289,10 @@ function LifeMapView({
             </span>
             <span className="life-map-range-marker life-map-range-marker-hundred" style={{ left: "96%" }}>
               <i />
-              <b>100세 기준</b>
+              <b>{lifeRange.targetAge}세 기준</b>
             </span>
             <span className="life-map-range-note">
-              100세 기준, 지금까지 지나온 시간 {lifeRange.progressPercent}%
+              {lifeRange.targetAge}세 기준, 지금까지 지나온 시간 {lifeRange.progressPercent}%
             </span>
           </span>
         ) : null}
@@ -3407,6 +3419,140 @@ const EMPTY_LIFE_MAP_MILESTONE_FORM: LifeMapMilestoneForm = {
   value: "",
   isVisible: true
 };
+
+function LifeMapOptionsPanel({
+  birthDate,
+  showMilestones,
+  showLifeRange,
+  lifeRangeTargetAge,
+  onToggleMilestones,
+  onToggleLifeRange,
+  onUpdateLifeRangeTargetAge,
+  onOpenMilestoneManager,
+  onClose
+}: {
+  birthDate: string | null;
+  showMilestones: boolean;
+  showLifeRange: boolean;
+  lifeRangeTargetAge: number;
+  onToggleMilestones: (enabled: boolean) => void;
+  onToggleLifeRange: (enabled: boolean) => void;
+  onUpdateLifeRangeTargetAge: (targetAge: number) => void;
+  onOpenMilestoneManager: () => void;
+  onClose: () => void;
+}) {
+  const currentAge = getCurrentAgeFromBirthDate(birthDate);
+  const minimumAge = currentAge === null ? 1 : Math.max(1, currentAge);
+  const [targetAgeInput, setTargetAgeInput] = useState(String(lifeRangeTargetAge));
+  const [targetAgeError, setTargetAgeError] = useState("");
+
+  useEffect(() => {
+    setTargetAgeInput(String(lifeRangeTargetAge));
+  }, [lifeRangeTargetAge]);
+
+  useEffect(() => {
+    function closeOnEscape(event: globalThis.KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [onClose]);
+
+  function commitTargetAge(value = targetAgeInput) {
+    const parsedAge = Number.parseInt(value, 10);
+    if (!Number.isFinite(parsedAge)) {
+      setTargetAgeError("기준 나이는 숫자로 입력해 주세요.");
+      return;
+    }
+
+    if (parsedAge < minimumAge) {
+      setTargetAgeError(`현재 나이보다 작지 않게 ${minimumAge}세 이상으로 입력해 주세요.`);
+      return;
+    }
+
+    if (parsedAge > 150) {
+      setTargetAgeError("기준 나이는 150세 이하로 입력해 주세요.");
+      return;
+    }
+
+    setTargetAgeError("");
+    onUpdateLifeRangeTargetAge(parsedAge);
+    setTargetAgeInput(String(parsedAge));
+  }
+
+  return (
+    <div
+      className="life-map-milestone-modal-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <section className="life-map-milestone-modal life-map-options-modal" role="dialog" aria-modal="true" aria-label="생애지도 옵션">
+        <header>
+          <div>
+            <span>Life map options</span>
+            <h3>생애지도 옵션</h3>
+            <p>생애지도에서만 보이는 보조 기준선과 표시 방식을 조용히 조정합니다.</p>
+          </div>
+          <button type="button" className="panel-close" onClick={onClose} aria-label="닫기">×</button>
+        </header>
+
+        <div className="life-map-options-group">
+          <div>
+            <strong>생애 이정표</strong>
+            <p>나이와 생애 단계 기준점을 생애지도 위에 은은하게 표시합니다.</p>
+          </div>
+          <label className="life-map-milestone-toggle">
+            <input
+              type="checkbox"
+              checked={showMilestones}
+              onChange={(event) => onToggleMilestones(event.target.checked)}
+            />
+            <span>생애 이정표 보기</span>
+          </label>
+          <button type="button" className="life-map-milestone-manage" onClick={onOpenMilestoneManager}>
+            이정표 관리
+          </button>
+        </div>
+
+        <div className="life-map-options-group">
+          <div>
+            <strong>생애 범위</strong>
+            <p>태어난 날부터 현재, 그리고 설정한 기준 나이까지의 흐름을 배경선으로 표시합니다.</p>
+          </div>
+          <label className="life-map-milestone-toggle">
+            <input
+              type="checkbox"
+              checked={showLifeRange}
+              onChange={(event) => onToggleLifeRange(event.target.checked)}
+            />
+            <span>생애 범위 보기</span>
+          </label>
+          <label className="life-map-range-age-row">
+            <span>생애 범위 기준 나이</span>
+            <input
+              type="number"
+              min={minimumAge}
+              max={150}
+              value={targetAgeInput}
+              onBlur={() => commitTargetAge()}
+              onChange={(event) => {
+                setTargetAgeInput(event.target.value.replace(/\D/g, "").slice(0, 3));
+                setTargetAgeError("");
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") commitTargetAge();
+              }}
+            />
+            <small>세</small>
+          </label>
+          {targetAgeError ? <p className="life-map-options-error">{targetAgeError}</p> : null}
+        </div>
+      </section>
+    </div>
+  );
+}
 
 function LifeMapMilestoneManager({
   birthDate,
@@ -7691,10 +7837,17 @@ function normalizeAppSettings(settings?: Partial<AppSettings>): AppSettings {
     motionLevel,
     lifeMapMilestonesEnabled: Boolean(mergedSettings.lifeMapMilestonesEnabled),
     lifeMapRangeEnabled: Boolean(mergedSettings.lifeMapRangeEnabled),
+    lifeMapRangeTargetAge: normalizeLifeMapRangeTargetAge(mergedSettings.lifeMapRangeTargetAge),
     diaryPatterns: Array.isArray(diaryPatterns) && diaryPatterns.length > 0
       ? diaryPatterns
       : DEFAULT_DIARY_PATTERNS
   };
+}
+
+function normalizeLifeMapRangeTargetAge(value: unknown) {
+  const parsedAge = typeof value === "number" ? value : Number.parseInt(String(value ?? ""), 10);
+  if (!Number.isFinite(parsedAge)) return DEFAULT_SETTINGS.lifeMapRangeTargetAge;
+  return Math.min(150, Math.max(1, Math.round(parsedAge)));
 }
 
 function isMotionLevel(value: unknown): value is MotionLevel {
@@ -8922,14 +9075,15 @@ function normalizeLifeMapMilestoneValue(type: LifeMapMilestoneBasis, value: stri
   return trimmedValue;
 }
 
-function buildLifeMapRange(birthDate?: string | null): LifeMapRange | null {
+function buildLifeMapRange(birthDate?: string | null, targetAge = 100): LifeMapRange | null {
   if (!birthDate || !isFullDate(birthDate)) return null;
 
   const birth = parseLocalDate(birthDate);
   if (!birth) return null;
 
+  const normalizedTargetAge = normalizeLifeMapRangeTargetAge(targetAge);
   const today = new Date();
-  const hundred = new Date(birth.getFullYear() + 100, birth.getMonth(), birth.getDate());
+  const hundred = new Date(birth.getFullYear() + normalizedTargetAge, birth.getMonth(), birth.getDate());
   const totalMs = hundred.getTime() - birth.getTime();
   const elapsedMs = today.getTime() - birth.getTime();
   const progress = totalMs > 0 ? Math.min(1, Math.max(0, elapsedMs / totalMs)) : 0;
@@ -8938,9 +9092,22 @@ function buildLifeMapRange(birthDate?: string | null): LifeMapRange | null {
     birthDate: toDateInputValue(birth),
     todayDate: toDateInputValue(today),
     hundredDate: toDateInputValue(hundred),
+    targetAge: normalizedTargetAge,
     nowPosition: getLifeRangeDatePosition({ birth, hundred }, today),
     progressPercent: Math.round(progress * 100)
   };
+}
+
+function getCurrentAgeFromBirthDate(birthDate?: string | null) {
+  if (!birthDate || !isFullDate(birthDate)) return null;
+  const birth = parseLocalDate(birthDate);
+  if (!birth) return null;
+
+  const today = new Date();
+  let age = today.getFullYear() - birth.getFullYear();
+  const birthdayThisYear = new Date(today.getFullYear(), birth.getMonth(), birth.getDate());
+  if (today < birthdayThisYear) age -= 1;
+  return Math.max(0, age);
 }
 
 function parseLocalDate(value: string) {
