@@ -1969,6 +1969,12 @@ fn parse_youtube_kst_datetime(clean_text: &str) -> Option<(String, Option<String
         let mut hour = time_parts[0];
         let minute = time_parts[1];
         let second = *time_parts.get(2).unwrap_or(&0);
+        if meridiem.eq_ignore_ascii_case("PM") && hour < 12 {
+            hour += 12;
+        }
+        if meridiem.eq_ignore_ascii_case("AM") && hour == 12 {
+            hour = 0;
+        }
         if meridiem == "오후" && hour < 12 {
             hour += 12;
         }

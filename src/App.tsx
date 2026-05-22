@@ -1354,8 +1354,9 @@ function App() {
   }
 
   useEffect(() => {
+    if (!isExpandedYearTimeline) return;
     setTimelineTravelPage((currentPage) => Math.min(currentPage, maxTimelineTravelPage));
-  }, [maxTimelineTravelPage]);
+  }, [isExpandedYearTimeline, maxTimelineTravelPage]);
 
   function playAppSound(path: string, volume = 1) {
     playConfiguredSound(settings, path, volume);
@@ -2422,6 +2423,8 @@ function App() {
       const skippedCount = Math.max(0, scannedItems.length - addedCount);
       const errorCount = result.log.filter((entry) => entry.status === "failed").length;
       const importedItems = nextItems.filter((item) => !previousPaths.has(item.path) && scannedItems.some((scannedItem) => scannedItem.path === item.path));
+      const youtubeImportedWatchCount = importedItems.filter((item) => item.kind === "youtube" && !isYoutubeSearchRecord(item)).length;
+      const youtubeImportedSearchCount = importedItems.filter((item) => item.kind === "youtube" && isYoutubeSearchRecord(item)).length;
 
       setItems(nextItems);
       setScanLog((currentLog) => [...result.log, ...currentLog].slice(0, 500));
@@ -2457,7 +2460,9 @@ function App() {
       await persistArchiveState(scannedFoldersRef.current, nextItems);
       startDiaryAnalysis(scannedItems);
       setDirectImportProgress({
-        title: format.title,
+        title: format.id === "youtube-history"
+          ? `YouTube 시청 ${youtubeImportedWatchCount.toLocaleString()} · 검색 ${youtubeImportedSearchCount.toLocaleString()}`
+          : format.title,
         total: paths.length,
         processed: paths.length,
         currentPath: paths[paths.length - 1] ?? "",
@@ -2601,7 +2606,7 @@ function App() {
 
         {isScanning ? <ProgressMeter progress={scanProgress} /> : null}
         {!isScanning && analysisProgress ? <AnalysisMeter progress={analysisProgress} /> : null}
-        {!isScanning && !analysisProgress && directImportProgress ? <DirectImportMeter progress={directImportProgress} /> : null}
+        {!isSettingsOpen && !isScanning && !analysisProgress && directImportProgress ? <DirectImportMeter progress={directImportProgress} /> : null}
       </header>
 
       {isFilterOpen ? (
@@ -2668,6 +2673,7 @@ function App() {
           onReplayIntro={replayIntroFromStart}
           onResetApp={resetLifeLineToFirstRun}
           onTestSound={(path, volume) => playAppSound(path, volume)}
+          directImportProgress={directImportProgress}
         />
       ) : null}
 
@@ -3520,9 +3526,9 @@ function LifeMapOptionsPanel({
     setTargetAgeInput(String(parsedAge));
   }
 
-  return (
+  return createPortal(
     <div
-      className="life-map-milestone-modal-backdrop"
+      className="modal-backdrop life-map-milestone-modal-backdrop"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -3573,7 +3579,8 @@ function LifeMapOptionsPanel({
           {targetAgeError ? <p className="life-map-options-error">{targetAgeError}</p> : null}
         </div>
       </section>
-    </div>
+    </div>,
+    document.body
   );
 }
 
@@ -3706,9 +3713,9 @@ function LifeMapMilestoneManager({
     }));
   }
 
-  return (
+  return createPortal(
     <div
-      className="life-map-milestone-modal-backdrop"
+      className="modal-backdrop life-map-milestone-modal-backdrop"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -3821,7 +3828,8 @@ function LifeMapMilestoneManager({
           </div>
         </div>
       </section>
-    </div>
+    </div>,
+    document.body
   );
 }
 
@@ -4388,7 +4396,8 @@ function SettingsPanel({
   onRemoveDirectImport,
   onReplayIntro,
   onResetApp,
-  onTestSound
+  onTestSound,
+  directImportProgress
 }: {
   settings: AppSettings;
   items: ArchiveItem[];
@@ -4418,6 +4427,7 @@ function SettingsPanel({
   onReplayIntro: () => void;
   onResetApp: () => void;
   onTestSound: (path: string, volume?: number) => void;
+  directImportProgress: DirectImportProgress | null;
 }) {
   const allTags = getAllTags(recordTags);
   const importFreshness = useMemo(() => buildImportFreshness(items, directImports), [directImports, items]);
@@ -4448,6 +4458,12 @@ function SettingsPanel({
             닫기
           </button>
         </div>
+
+        {directImportProgress ? (
+          <div className="settings-import-progress">
+            <DirectImportMeter progress={directImportProgress} />
+          </div>
+        ) : null}
 
         <div className="settings-accordion">
           <details className="settings-accordion-section">
