@@ -6,7 +6,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import L, { type LayerGroup, type Map as LeafletMap, type TileLayer } from "leaflet";
 import "leaflet/dist/leaflet.css";
 
-type ArchiveKind = "photo" | "video" | "diary" | "chat" | "text" | "music" | "calendar" | "location" | "youtube" | "other" | "unknown";
+type ArchiveKind = "photo" | "video" | "diary" | "chat" | "text" | "music" | "calendar" | "location" | "other" | "unknown";
 type TimelineMode = "year" | "month" | "day";
 type TimelineView = "line" | "calendar";
 type LifeViewMode = "travel" | "map";
@@ -21,7 +21,6 @@ type RecordIconId =
   | "text"
   | "calendar"
   | "location"
-  | "youtube"
   | "kakao"
   | "discord"
   | "web"
@@ -417,7 +416,7 @@ type ArchiveFilter = {
 type FilterDetailTargetOption = {
   key: string;
   label: string;
-  platform: "kakao" | "discord" | "youtube";
+  platform: "kakao" | "discord";
   count: number;
 };
 
@@ -619,13 +618,6 @@ const SUPPORTED_FILE_FORMATS: SupportedFileFormat[] = [
     forcedKind: "location"
   },
   {
-    id: "youtube-history",
-    title: "YouTube 기록",
-    description: "Google Takeout의 watch-history.html/search-history.html을 날짜별 유튜브 시청·검색 기록으로 추가합니다.",
-    extensions: ["html", "htm"],
-    forcedKind: "youtube"
-  },
-  {
     id: "pdf-diary",
     title: "PDF 형식의 일기",
     description: "월별/일별 PDF 일기를 일기 기록으로 추가하고, 가능하면 날짜별로 나눕니다.",
@@ -719,18 +711,6 @@ const IMPORT_GUIDES: Record<string, ImportGuide> = {
     format: "지원 형식: Google Timeline JSON",
     note: "좌표는 로컬에서만 읽고, 외부 위치 API에는 보내지 않습니다. 지도 타일만 OpenStreetMap에서 로드합니다."
   },
-  "youtube-history": {
-    title: "YouTube 기록 가져오는 법",
-    summary: "Google Takeout의 watch-history.html과 search-history.html을 유튜브 시청·검색 기록으로 불러옵니다.",
-    steps: [
-      "Google Takeout에서 YouTube 및 YouTube Music 데이터를 내보냅니다.",
-      "압축을 풀고 history 폴더 안의 watch-history.html 또는 search-history.html 파일을 찾습니다.",
-      "LifeLine 설정의 지원 형식 / 파일 직접 추가에서 YouTube 기록 파일 추가를 누릅니다.",
-      "시청기록은 영상 제목/채널명/시간을, 검색기록은 검색어/시간을 날짜별 기록으로 저장합니다."
-    ],
-    format: "지원 형식: watch-history.html, search-history.html",
-    note: "YouTube 기록은 로컬에서만 처리되며 외부 서버로 전송하지 않습니다."
-  },
   "pdf-diary": {
     title: "PDF 형식의 일기 가져오는 법",
     summary: "월별 또는 일별 PDF 일기를 날짜별 일기 기록으로 나눠 넣습니다.",
@@ -800,7 +780,6 @@ const KIND_LABEL: Record<ArchiveKind, string> = {
   music: "음악",
   calendar: "일정",
   location: "위치",
-  youtube: "유튜브",
   other: "기타",
   unknown: "미확인"
 };
@@ -817,7 +796,6 @@ const RECORD_ICON_REGISTRY: Record<
   video: { label: "영상", glyph: "▶" },
   music: { label: "음악", glyph: "♪" },
   pdf: { label: "PDF", glyph: "P" },
-  youtube: { label: "YouTube", glyph: "Y" },
   diary: { label: "일기", glyph: "✎" },
   text: { label: "문서", glyph: "T" },
   calendar: { label: "일정", glyph: "◇" },
@@ -1354,9 +1332,8 @@ function App() {
   }
 
   useEffect(() => {
-    if (!isExpandedYearTimeline) return;
     setTimelineTravelPage((currentPage) => Math.min(currentPage, maxTimelineTravelPage));
-  }, [isExpandedYearTimeline, maxTimelineTravelPage]);
+  }, [maxTimelineTravelPage]);
 
   function playAppSound(path: string, volume = 1) {
     playConfiguredSound(settings, path, volume);
@@ -2423,8 +2400,6 @@ function App() {
       const skippedCount = Math.max(0, scannedItems.length - addedCount);
       const errorCount = result.log.filter((entry) => entry.status === "failed").length;
       const importedItems = nextItems.filter((item) => !previousPaths.has(item.path) && scannedItems.some((scannedItem) => scannedItem.path === item.path));
-      const youtubeImportedWatchCount = importedItems.filter((item) => item.kind === "youtube" && !isYoutubeSearchRecord(item)).length;
-      const youtubeImportedSearchCount = importedItems.filter((item) => item.kind === "youtube" && isYoutubeSearchRecord(item)).length;
 
       setItems(nextItems);
       setScanLog((currentLog) => [...result.log, ...currentLog].slice(0, 500));
@@ -2460,9 +2435,7 @@ function App() {
       await persistArchiveState(scannedFoldersRef.current, nextItems);
       startDiaryAnalysis(scannedItems);
       setDirectImportProgress({
-        title: format.id === "youtube-history"
-          ? `YouTube 시청 ${youtubeImportedWatchCount.toLocaleString()} · 검색 ${youtubeImportedSearchCount.toLocaleString()}`
-          : format.title,
+        title: format.title,
         total: paths.length,
         processed: paths.length,
         currentPath: paths[paths.length - 1] ?? "",
@@ -2606,7 +2579,7 @@ function App() {
 
         {isScanning ? <ProgressMeter progress={scanProgress} /> : null}
         {!isScanning && analysisProgress ? <AnalysisMeter progress={analysisProgress} /> : null}
-        {!isSettingsOpen && !isScanning && !analysisProgress && directImportProgress ? <DirectImportMeter progress={directImportProgress} /> : null}
+        {!isScanning && !analysisProgress && directImportProgress ? <DirectImportMeter progress={directImportProgress} /> : null}
       </header>
 
       {isFilterOpen ? (
@@ -2673,7 +2646,6 @@ function App() {
           onReplayIntro={replayIntroFromStart}
           onResetApp={resetLifeLineToFirstRun}
           onTestSound={(path, volume) => playAppSound(path, volume)}
-          directImportProgress={directImportProgress}
         />
       ) : null}
 
@@ -3526,9 +3498,9 @@ function LifeMapOptionsPanel({
     setTargetAgeInput(String(parsedAge));
   }
 
-  return createPortal(
+  return (
     <div
-      className="modal-backdrop life-map-milestone-modal-backdrop"
+      className="life-map-milestone-modal-backdrop"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -3579,8 +3551,7 @@ function LifeMapOptionsPanel({
           {targetAgeError ? <p className="life-map-options-error">{targetAgeError}</p> : null}
         </div>
       </section>
-    </div>,
-    document.body
+    </div>
   );
 }
 
@@ -3713,9 +3684,9 @@ function LifeMapMilestoneManager({
     }));
   }
 
-  return createPortal(
+  return (
     <div
-      className="modal-backdrop life-map-milestone-modal-backdrop"
+      className="life-map-milestone-modal-backdrop"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -3828,8 +3799,7 @@ function LifeMapMilestoneManager({
           </div>
         </div>
       </section>
-    </div>,
-    document.body
+    </div>
   );
 }
 
@@ -3940,7 +3910,6 @@ function UnknownFileClassifier({
           <option value="music">음악</option>
           <option value="calendar">일정</option>
           <option value="location">위치</option>
-          <option value="youtube">유튜브</option>
           <option value="other">기타</option>
         </select>
       </label>
@@ -4230,7 +4199,6 @@ function FilterPanel({
                 <option value="music">음악</option>
                 <option value="calendar">일정</option>
                 <option value="location">위치</option>
-                <option value="youtube">유튜브</option>
                 <option value="other">기타</option>
                 <option value="unknown">미확인</option>
               </select>
@@ -4263,11 +4231,11 @@ function FilterPanel({
                   onChange={(event) => updateFilter({ detailTarget: event.target.value })}
                 >
                   <option value="">
-                    {filter.kind === "chat" ? "전체 채팅" : filter.kind === "youtube" ? "전체 YouTube" : "전체 대화 대상"}
+                    {filter.kind === "chat" ? "전체 채팅" : "전체 대화 대상"}
                   </option>
                   {availableDetailTargets.map((target) => (
                     <option value={target.key} key={target.key}>
-                      {target.platform === "kakao" ? "카카오톡 · " : target.platform === "discord" ? "디스코드 · " : "YouTube · "}
+                      {target.platform === "kakao" ? "카카오톡 · " : "디스코드 · "}
                       {target.label} ({target.count.toLocaleString()}개)
                     </option>
                   ))}
@@ -4396,8 +4364,7 @@ function SettingsPanel({
   onRemoveDirectImport,
   onReplayIntro,
   onResetApp,
-  onTestSound,
-  directImportProgress
+  onTestSound
 }: {
   settings: AppSettings;
   items: ArchiveItem[];
@@ -4427,7 +4394,6 @@ function SettingsPanel({
   onReplayIntro: () => void;
   onResetApp: () => void;
   onTestSound: (path: string, volume?: number) => void;
-  directImportProgress: DirectImportProgress | null;
 }) {
   const allTags = getAllTags(recordTags);
   const importFreshness = useMemo(() => buildImportFreshness(items, directImports), [directImports, items]);
@@ -4458,12 +4424,6 @@ function SettingsPanel({
             닫기
           </button>
         </div>
-
-        {directImportProgress ? (
-          <div className="settings-import-progress">
-            <DirectImportMeter progress={directImportProgress} />
-          </div>
-        ) : null}
 
         <div className="settings-accordion">
           <details className="settings-accordion-section">
@@ -5101,7 +5061,6 @@ function buildDayOverview(displayItems: ArchiveItem[], allDayItems: ArchiveItem[
   const otherCount = displayItems.filter((item) => item.kind === "other" || item.kind === "unknown").length;
   const kakaoItems = displayItems.filter((item) => item.kind === "chat" && isKakaoTalkRecord(item));
   const discordItems = displayItems.filter((item) => item.kind === "chat" && !isKakaoTalkRecord(item));
-  const youtubeItems = displayItems.filter((item) => item.kind === "youtube");
   const locationCount = allDayItems.filter((item) => item.kind === "location").length;
   const chips: DayOverviewChip[] = [];
 
@@ -5127,9 +5086,6 @@ function buildDayOverview(displayItems: ArchiveItem[], allDayItems: ArchiveItem[
   if (textCount > 0) chips.push({ id: "text", label: "텍스트", countLabel: `${textCount.toLocaleString()}개`, section: "records", kind: "text" });
   if (musicCount > 0) chips.push({ id: "music", label: "음악", countLabel: `${musicCount.toLocaleString()}개`, section: "records", kind: "music" });
   if (otherCount > 0) chips.push({ id: "other", label: "기타", countLabel: `${otherCount.toLocaleString()}개`, section: "records", kind: "all" });
-  if (youtubeItems.length > 0) {
-    chips.push({ id: "youtube", label: "유튜브", countLabel: getYoutubeOverviewCountLabel(youtubeItems), section: "records", kind: "youtube" });
-  }
 
   return {
     chips,
@@ -5142,17 +5098,6 @@ function getChatOverviewCountLabel(items: ArchiveItem[]) {
   const messageCount = items.reduce((total, item) => total + Number(extractMessageCount(item.excerpt) ?? 0), 0);
   if (messageCount > 0) return `메시지 ${messageCount.toLocaleString()}개`;
   return `${items.length.toLocaleString()}개`;
-}
-
-function getYoutubeOverviewCountLabel(items: ArchiveItem[]) {
-  const watchCount = items.filter((item) => isYoutubeWatchRecord(item)).length;
-  const searchCount = items.filter((item) => isYoutubeSearchRecord(item)).length;
-  const parts = [
-    watchCount > 0 ? `시청 ${watchCount.toLocaleString()}개` : null,
-    searchCount > 0 ? `검색 ${searchCount.toLocaleString()}개` : null
-  ].filter(Boolean);
-
-  return parts.length > 0 ? parts.join(" · ") : `${items.length.toLocaleString()}개`;
 }
 
 function buildDayOverviewSentence({
@@ -5186,7 +5131,6 @@ function buildDayRecordNavCards(displayItems: ArchiveItem[]): DayRecordNavCard[]
   const diaryCount = displayItems.filter((item) => item.kind === "diary").length;
   const kakaoItems = displayItems.filter((item) => item.kind === "chat" && isKakaoTalkRecord(item));
   const discordItems = displayItems.filter((item) => item.kind === "chat" && !isKakaoTalkRecord(item));
-  const youtubeItems = displayItems.filter((item) => item.kind === "youtube");
   const calendarCount = displayItems.filter((item) => item.kind === "calendar").length;
   const musicCount = displayItems.filter((item) => item.kind === "music").length;
   const textCount = displayItems.filter((item) => item.kind === "text").length;
@@ -5215,17 +5159,14 @@ function buildDayRecordNavCards(displayItems: ArchiveItem[]): DayRecordNavCard[]
   if (discordItems.length > 0) {
     cards.push({ id: "discord", label: "디스코드", countLabel: getChatOverviewCountLabel(discordItems), section: "records", kind: "chat", iconId: "discord", priority: 4 });
   }
-  if (youtubeItems.length > 0) {
-    cards.push({ id: "youtube", label: "유튜브", countLabel: getYoutubeOverviewCountLabel(youtubeItems), section: "records", kind: "youtube", iconId: "youtube", priority: 5 });
-  }
   if (calendarCount > 0) {
-    cards.push({ id: "calendar", label: "캘린더", countLabel: `일정 ${calendarCount.toLocaleString()}개`, section: "records", kind: "calendar", iconId: "calendar", priority: 6 });
+    cards.push({ id: "calendar", label: "캘린더", countLabel: `일정 ${calendarCount.toLocaleString()}개`, section: "records", kind: "calendar", iconId: "calendar", priority: 5 });
   }
   if (musicCount > 0) {
-    cards.push({ id: "music", label: "음악", countLabel: `${musicCount.toLocaleString()}곡`, section: "records", kind: "music", iconId: "music", priority: 7 });
+    cards.push({ id: "music", label: "음악", countLabel: `${musicCount.toLocaleString()}곡`, section: "records", kind: "music", iconId: "music", priority: 6 });
   }
   if (textCount > 0) {
-    cards.push({ id: "text", label: "PDF/TXT", countLabel: `문서 ${textCount.toLocaleString()}개`, section: "records", kind: "text", iconId: "text", priority: 8 });
+    cards.push({ id: "text", label: "PDF/TXT", countLabel: `문서 ${textCount.toLocaleString()}개`, section: "records", kind: "text", iconId: "text", priority: 7 });
   }
   if (otherCount > 0) {
     cards.push({ id: "other", label: "기타 기록", countLabel: `${otherCount.toLocaleString()}개`, section: "records", kind: "all", iconId: "other", priority: 9 });
@@ -5303,7 +5244,6 @@ function getDayFlowMeta(item: ArchiveItem) {
   if (item.kind === "video") return "영상";
   if (item.kind === "diary") return "일기";
   if (item.kind === "calendar") return "캘린더 일정";
-  if (item.kind === "youtube") return isYoutubeSearchRecord(item) ? "YouTube 검색" : "YouTube 시청";
   if (item.kind === "music") return "음악";
   if (item.kind === "text") return "문서";
   return KIND_LABEL[item.kind];
@@ -5381,7 +5321,6 @@ function DayDetail({
     const kindFilteredItems = activeKind === "all" ? displayItems : displayItems.filter((item) => item.kind === activeKind);
     if (activeDetailCard?.id === "kakao") return kindFilteredItems.filter((item) => item.kind === "chat" && isKakaoTalkRecord(item));
     if (activeDetailCard?.id === "discord") return kindFilteredItems.filter((item) => item.kind === "chat" && !isKakaoTalkRecord(item));
-    if (activeDetailCard?.id === "youtube") return kindFilteredItems.filter((item) => item.kind === "youtube");
 
     return kindFilteredItems;
   }, [activeDetailCard?.id, activeKind, displayItems]);
@@ -6428,11 +6367,6 @@ function DayRecordCard({
               채팅 내용 보기
             </button>
           ) : null}
-          {item.kind === "youtube" && getYoutubeUrl(item) ? (
-            <button type="button" className="primary-action" onClick={() => window.open(getYoutubeUrl(item), "_blank", "noopener,noreferrer")}>
-              YouTube 열기
-            </button>
-          ) : null}
           <button type="button" onClick={() => openOriginal(item)}>
             원본 열기
           </button>
@@ -7361,15 +7295,13 @@ function buildFilterDetailTargetOptions(items: ArchiveItem[]): FilterDetailTarge
   });
 
   return [...groups.values()].sort((left, right) => {
-    const platformOrder = { kakao: 0, discord: 1, youtube: 2 } satisfies Record<FilterDetailTargetOption["platform"], number>;
-    if (left.platform !== right.platform) return platformOrder[left.platform] - platformOrder[right.platform];
+    if (left.platform !== right.platform) return left.platform === "kakao" ? -1 : 1;
     if (right.count !== left.count) return right.count - left.count;
     return left.label.localeCompare(right.label, "ko");
   });
 }
 
 function getAvailableFilterDetailTargets(kind: ArchiveKind | "all", options: FilterDetailTargetOption[]) {
-  if (kind === "youtube") return options.filter((option) => option.platform === "youtube");
   if (kind !== "all" && kind !== "chat") return [];
   return options;
 }
@@ -7379,15 +7311,6 @@ function getFilterDetailTargetKey(item: ArchiveItem) {
 }
 
 function getFilterDetailTarget(item: ArchiveItem): Omit<FilterDetailTargetOption, "count"> | null {
-  if (item.kind === "youtube") {
-    const label = isYoutubeSearchRecord(item) ? "YouTube 검색기록" : "YouTube 시청기록";
-    return {
-      key: `youtube:${isYoutubeSearchRecord(item) ? "search" : "watch"}`,
-      label,
-      platform: "youtube"
-    };
-  }
-
   if (item.kind !== "chat") return null;
 
   if (isKakaoTalkRecord(item)) {
@@ -7412,10 +7335,9 @@ function normalizeFilterDetailTargetLabel(value: string) {
 }
 
 function summarizeActiveFilter(filter: ArchiveFilter, target: FilterDetailTargetOption | undefined, itemCount: number) {
-  const targetPlatformLabel = target?.platform === "kakao" ? "카카오톡" : target?.platform === "discord" ? "디스코드" : "YouTube";
   const parts = [
     filter.kind !== "all" ? KIND_LABEL[filter.kind] : null,
-    target ? `${targetPlatformLabel} · ${target.label}` : null,
+    target ? `${target.platform === "kakao" ? "카카오톡" : "디스코드"} · ${target.label}` : null,
     filter.searchQuery ? `"${filter.searchQuery}"` : null
   ].filter(Boolean);
 
@@ -7655,7 +7577,6 @@ function buildImportFreshness(items: ArchiveItem[], directImports: DirectImportR
     },
     { id: "calendar", label: "캘린더", format: "calendar", match: (item) => item.kind === "calendar" },
     { id: "google-timeline", label: "Google Timeline", format: getSupportedFormatById("google-timeline"), match: (item) => item.kind === "location" },
-    { id: "youtube-history", label: "YouTube 기록", format: getSupportedFormatById("youtube-history"), match: (item) => item.kind === "youtube" },
     {
       id: "direct",
       label: "직접 추가한 파일",
@@ -8723,15 +8644,6 @@ function getArchiveRecordContentSignature(item: ArchiveItem) {
     return `${item.kind}::${item.date}::${title}::${excerpt}`;
   }
 
-  if (item.kind === "youtube") {
-    const title = normalizeRecordText(getYoutubeTitle(item));
-    const url = normalizeRecordText(getYoutubeUrl(item));
-    const time = normalizeRecordText(getYoutubeTime(item));
-    const excerpt = normalizeRecordText(item.excerpt ?? "");
-    if (!title && !url && !time && !excerpt) return "";
-    return `${item.kind}::${item.date}::${time}::${url || title}::${excerpt}`;
-  }
-
   return "";
 }
 
@@ -9422,7 +9334,7 @@ function getDayNumber(date: string) {
 }
 
 function getKindsInItems(items: ArchiveItem[]) {
-  const order: ArchiveKind[] = ["diary", "calendar", "location", "photo", "video", "chat", "youtube", "text", "music", "other"];
+  const order: ArchiveKind[] = ["diary", "calendar", "location", "photo", "video", "chat", "text", "music", "other"];
   return order.filter((kind) => items.some((item) => item.kind === kind));
 }
 
@@ -9489,40 +9401,6 @@ function getPointDescription(point: TimelinePoint) {
   return "이 날 발견된 기록을 종류별로 모았습니다.";
 }
 
-function getYoutubeMetaValue(item: ArchiveItem, key: string) {
-  const prefix = `${key}=`;
-  return (item.excerpt ?? "")
-    .split("|")
-    .map((part) => part.trim())
-    .find((part) => part.startsWith(prefix))
-    ?.slice(prefix.length)
-    .trim() || "";
-}
-
-function isYoutubeSearchRecord(item: ArchiveItem) {
-  return item.kind === "youtube" && ((item.excerpt ?? "").includes("youtube_search_history") || item.name.includes("youtube search"));
-}
-
-function isYoutubeWatchRecord(item: ArchiveItem) {
-  return item.kind === "youtube" && !isYoutubeSearchRecord(item);
-}
-
-function getYoutubeTitle(item: ArchiveItem) {
-  return getYoutubeMetaValue(item, "title") || cleanSourceName(item.name.replace(/^.*youtube\s+(watch|search)\s+-\s+/i, ""));
-}
-
-function getYoutubeChannel(item: ArchiveItem) {
-  return getYoutubeMetaValue(item, "channel");
-}
-
-function getYoutubeUrl(item: ArchiveItem) {
-  return getYoutubeMetaValue(item, "url");
-}
-
-function getYoutubeTime(item: ArchiveItem) {
-  return getYoutubeMetaValue(item, "time");
-}
-
 function renderModeLabel(mode: TimelineMode, year: string | null, month: string | null) {
   if (mode === "year") return "전체 연도";
   if (mode === "month") return `${year}년의 월`;
@@ -9530,7 +9408,7 @@ function renderModeLabel(mode: TimelineMode, year: string | null, month: string 
 }
 
 function getKindSummary(items: ArchiveItem[]) {
-  const order: ArchiveKind[] = ["diary", "calendar", "location", "photo", "video", "chat", "youtube", "text", "music", "other"];
+  const order: ArchiveKind[] = ["diary", "calendar", "location", "photo", "video", "chat", "text", "music", "other"];
   const counts = items.reduce(
     (accumulator, item) => {
       accumulator[item.kind] += 1;
@@ -9545,7 +9423,6 @@ function getKindSummary(items: ArchiveItem[]) {
       music: 0,
       calendar: 0,
       location: 0,
-      youtube: 0,
       other: 0,
       unknown: 0
     } satisfies Record<ArchiveKind, number>
@@ -9575,10 +9452,6 @@ function getRecordTitle(item: ArchiveItem) {
   if (item.kind === "music") return "음악 기록";
   if (item.kind === "calendar") return item.name || "캘린더 일정";
   if (item.kind === "location") return "이동 기록";
-  if (item.kind === "youtube") {
-    const title = getYoutubeTitle(item);
-    return isYoutubeSearchRecord(item) ? `${title || "검색어"} 검색` : title || "유튜브 시청기록";
-  }
   if (item.kind === "other") return "기타 기록";
   if (item.kind === "unknown") return "미확인 기록";
 
@@ -9614,7 +9487,6 @@ function getRecordIconId(item: ArchiveItem): RecordIconId {
     return "other";
   }
 
-  if (item.kind === "youtube") return "youtube";
   if (item.kind === "unknown") return "unknown";
   return item.kind;
 }
@@ -9634,13 +9506,6 @@ function getRecordSubtitle(item: ArchiveItem) {
   if (item.kind === "music") return `음악 · ${summarizeSourceName(cleanSourceName(item.name))}`;
   if (item.kind === "calendar") return `캘린더 일정 · ${item.date}`;
   if (item.kind === "location") return `Google Timeline · ${item.date}`;
-  if (item.kind === "youtube") {
-    const channel = getYoutubeChannel(item);
-    const time = getYoutubeTime(item);
-    return [isYoutubeSearchRecord(item) ? "YouTube 검색" : "YouTube 시청", channel || null, item.date, time || null]
-      .filter(Boolean)
-      .join(" · ");
-  }
   if (item.kind === "other") return `기타 · ${summarizeSourceName(cleanSourceName(item.name))}`;
   if (item.kind === "unknown") return `미확인 · ${summarizeSourceName(cleanSourceName(item.name))}`;
 

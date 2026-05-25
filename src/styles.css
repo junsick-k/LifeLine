@@ -621,27 +621,6 @@ h2 {
   display: none;
 }
 
-.path-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 16px;
-  text-align: center;
-  line-height: 1;
-}
-
-.path-toggle span {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 0.82rem;
-  line-height: 1;
-}
-
-.path-toggle span::before {
-  content: none;
-}
-
 .path-panel {
   position: absolute;
   top: calc(100% + 12px);
@@ -822,10 +801,8 @@ h2 {
 
 .settings-panel {
   width: min(1120px, calc(100vw - 44px));
-  max-height: min(860px, calc(100vh - 44px));
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
+  max-height: calc(100vh - 44px);
+  overflow: auto;
 }
 
 .settings-grid {
@@ -839,26 +816,15 @@ h2 {
   display: grid;
   gap: 12px;
   margin-top: 20px;
-  min-height: 0;
-  overflow: auto;
-  padding-right: 4px;
-  scrollbar-gutter: stable;
 }
 
 .settings-accordion-section {
-  interpolate-size: allow-keywords;
   border: 1px solid rgba(228, 179, 99, 0.12);
   border-radius: 24px;
   background:
     radial-gradient(circle at 8% 0%, rgba(228, 179, 99, 0.08), transparent 18rem),
     rgba(255, 255, 255, 0.028);
   overflow: hidden;
-  transition: border-color 180ms ease, background 180ms ease, box-shadow 180ms ease;
-}
-
-.settings-accordion-section[open] {
-  border-color: rgba(228, 179, 99, 0.2);
-  box-shadow: inset 0 0 28px rgba(228, 179, 99, 0.025);
 }
 
 .settings-accordion-section summary {
@@ -904,42 +870,7 @@ h2 {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
   padding: 0 16px 16px;
-  overflow: hidden;
-  animation: settingsSectionIn 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-.settings-import-progress {
-  margin-top: 16px;
-}
-
-.settings-import-progress .direct-import-meter {
-  position: relative;
-  left: auto;
-  bottom: auto;
-  top: auto;
-  right: auto;
-  width: 100%;
-  max-width: none;
-  margin: 0;
-  z-index: 1;
-  transform: none;
-  box-shadow: inset 0 0 26px rgba(228, 179, 99, 0.04);
-}
-
-@supports selector(::details-content) {
-  .settings-accordion-section::details-content {
-    block-size: 0;
-    opacity: 0;
-    overflow: hidden;
-    transition:
-      block-size 220ms cubic-bezier(0.16, 1, 0.3, 1),
-      opacity 170ms ease;
-  }
-
-  .settings-accordion-section[open]::details-content {
-    block-size: auto;
-    opacity: 1;
-  }
+  animation: settingsSectionIn 180ms ease both;
 }
 
 .tool-card {
@@ -3317,7 +3248,7 @@ h2 {
 .life-map-milestone-modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 5000;
+  z-index: 1200;
   display: grid;
   place-items: center;
   padding: 24px;
@@ -3325,12 +3256,9 @@ h2 {
     radial-gradient(circle at 50% 40%, rgba(228, 179, 99, 0.1), transparent 28rem),
     rgba(3, 6, 6, 0.64);
   backdrop-filter: blur(12px);
-  isolation: isolate;
 }
 
 .life-map-milestone-modal {
-  position: relative;
-  z-index: 1;
   display: grid;
   gap: 18px;
   width: min(780px, 94vw);
@@ -7130,15 +7058,6 @@ h2 {
     radial-gradient(circle at 50% 44%, rgba(132, 154, 220, 0.14), transparent 70%),
     rgba(132, 154, 220, 0.05);
   box-shadow: 0 0 22px rgba(132, 154, 220, 0.11);
-}
-
-.record-type-icon[data-icon="youtube"] {
-  color: rgba(255, 195, 175, 0.84);
-  border-color: rgba(255, 138, 112, 0.16);
-  background:
-    radial-gradient(circle at 50% 44%, rgba(255, 138, 112, 0.13), transparent 70%),
-    rgba(255, 138, 112, 0.045);
-  box-shadow: 0 0 20px rgba(255, 138, 112, 0.1);
 }
 
 .record-type-icon[data-icon="photo"],

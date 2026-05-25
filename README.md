@@ -11,7 +11,7 @@ LifeLine은 사진, 영상, 일기, 채팅 기록, 캘린더, 위치 기록 등�
 - 연도, 월, 일 단위 시간선과 생애지도 모드로 기록 흐름을 볼 수 있습니다.
 - 중요한 순간을 북마크처럼 추가하고 생애지도/시간선에서 강조합니다.
 - 일 상세 화면에서 사진/영상 미리보기와 기록 종류별 카드를 통해 필요한 기록만 열어볼 수 있습니다.
-- 기억 검색과 필터로 일기, 채팅, 파일명, 캘린더, YouTube 기록 등을 찾을 수 있습니다.
+- 기억 검색과 필터로 일기, 채팅, 파일명, 캘린더 기록 등을 찾을 수 있습니다.
 - Google Timeline과 사진 GPS 정보가 있으면 해당 날짜의 이동 지도를 볼 수 있습니다.
 - 설정에서 지원 형식, 파일 직접 추가, 데이터 최신화 상태, 사운드, 인트로 등을 관리할 수 있습니다.
 
@@ -24,7 +24,6 @@ LifeLine은 사진, 영상, 일기, 채팅 기록, 캘린더, 위치 기록 등�
 - 채팅: Discord HTML/TXT, 카카오톡 TXT
 - 캘린더: `.ics`
 - 위치 기록: Google Timeline JSON
-- YouTube 기록: Google Takeout의 `watch-history.html`, `search-history.html`
 
 ## 실행 방법
 
@@ -65,13 +64,3 @@ VITE_JAWG_ACCESS_TOKEN=your_jawg_access_token_here
 ```
 
 실제 토큰은 커밋하지 마세요. `.env`와 `.env.local`은 Git에서 제외됩니다. 토큰이 없으면 앱은 기본 fallback 지도 타일을 사용합니다.
-
-## YouTube 기록 가져오기
-
-LifeLine은 Google Takeout에서 받은 YouTube HTML 기록을 로컬에서 파싱해 날짜별 기록으로 추가할 수 있습니다.
-
-- `watch-history.html`: 시청 시간, 영상 제목, 채널명, 영상 URL을 YouTube 시청기록으로 저장합니다.
-- `search-history.html`: 검색 시간, 검색어, 검색 URL을 YouTube 검색기록으로 저장합니다.
-- 일 상세 화면에는 `유튜브` 카드로 표시되며, 카드를 누르면 시청기록과 검색기록을 구분해서 볼 수 있습니다.
-- 기억 검색과 필터에서도 영상 제목, 채널명, 검색어, URL을 검색할 수 있습니다.
-- YouTube 기록은 사용자가 직접 추가한 파일만 로컬에서 처리하며 외부 서버로 전송하지 않습니다.
