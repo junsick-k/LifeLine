@@ -2709,9 +2709,13 @@ function App() {
     return <ProfileSetup onStart={startLifeWithProfile} />;
   }
 
+  const canShowLeftFlow = introState !== "intro" && canMoveCurrentTimelineUnit(-1);
+  const canShowRightFlow = introState !== "intro" && canMoveCurrentTimelineUnit(1);
+
   return (
     <>
     <main className={`lifeline-stage app-main ${introState === "intro" ? "intro-playing" : "ready-main"} motion-${settings.motionLevel}`}>
+      <EdgeFlowHints left={canShowLeftFlow} right={canShowRightFlow} />
       <header className="topbar">
         <div className="topbar-brand">
           <p className="kicker">LifeLine</p>
@@ -3143,6 +3147,17 @@ function App() {
       <BirthIntro profile={profile} birthOffset={introBirthOffset} onSkip={skipIntro} />
     ) : null}
     </>
+  );
+}
+
+function EdgeFlowHints({ left, right }: { left: boolean; right: boolean }) {
+  if (!left && !right) return null;
+
+  return (
+    <div className="edge-flow-hints" data-left={left ? "true" : "false"} data-right={right ? "true" : "false"} aria-hidden="true">
+      {left ? <span className="edge-flow edge-flow-left" /> : null}
+      {right ? <span className="edge-flow edge-flow-right" /> : null}
+    </div>
   );
 }
 

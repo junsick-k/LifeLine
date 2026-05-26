@@ -1771,6 +1771,78 @@ h2 {
   place-items: center;
 }
 
+.edge-flow-hints {
+  position: fixed;
+  inset: 0;
+  z-index: 3;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.edge-flow {
+  position: absolute;
+  top: 19vh;
+  bottom: 15vh;
+  width: min(180px, 15vw);
+  opacity: 0.55;
+  mix-blend-mode: screen;
+}
+
+.edge-flow::before,
+.edge-flow::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  background-image:
+    radial-gradient(circle, rgba(255, 225, 163, 0.34) 0 1px, transparent 1.6px),
+    radial-gradient(circle, rgba(228, 179, 99, 0.2) 0 1px, transparent 1.8px),
+    radial-gradient(circle, rgba(239, 247, 232, 0.16) 0 0.8px, transparent 1.5px),
+    linear-gradient(90deg, rgba(228, 179, 99, 0.04), transparent 72%);
+  background-position:
+    18px 18%,
+    76px 46%,
+    132px 72%,
+    0 0;
+  background-size:
+    72px 92px,
+    94px 124px,
+    116px 150px,
+    100% 100%;
+  filter: drop-shadow(0 0 8px rgba(228, 179, 99, 0.16));
+  mask-image: linear-gradient(90deg, black 0%, rgba(0, 0, 0, 0.76) 46%, transparent 100%);
+  animation: edgeDustDrift 9.8s cubic-bezier(0.42, 0, 0.28, 1) infinite;
+}
+
+.edge-flow::after {
+  opacity: 0.42;
+  background-position:
+    46px 30%,
+    112px 58%,
+    20px 82%,
+    0 0;
+  background-size:
+    86px 118px,
+    122px 150px,
+    100px 136px,
+    100% 100%;
+  animation-duration: 13.6s;
+  animation-delay: -5.8s;
+}
+
+.edge-flow-left {
+  left: 0;
+}
+
+.edge-flow-right {
+  right: 0;
+  transform: scaleX(-1);
+}
+
+.edge-flow-right::before,
+.edge-flow-right::after {
+  animation-name: edgeDustDriftReverse;
+}
+
 .unknown-dock {
   position: absolute;
   right: clamp(20px, 4vw, 48px);
@@ -4807,6 +4879,46 @@ h2 {
   }
 }
 
+@keyframes edgeDustDrift {
+  0% {
+    opacity: 0;
+    transform: translateX(68px) translateY(10px) scale(0.98);
+  }
+
+  18% {
+    opacity: 0.56;
+  }
+
+  58% {
+    opacity: 0.38;
+  }
+
+  100% {
+    opacity: 0;
+    transform: translateX(-34px) translateY(-8px) scale(0.96);
+  }
+}
+
+@keyframes edgeDustDriftReverse {
+  0% {
+    opacity: 0;
+    transform: translateX(68px) translateY(-8px) scale(0.98);
+  }
+
+  18% {
+    opacity: 0.52;
+  }
+
+  58% {
+    opacity: 0.34;
+  }
+
+  100% {
+    opacity: 0;
+    transform: translateX(-34px) translateY(10px) scale(0.96);
+  }
+}
+
 @keyframes goldenDustBreathe {
   0%,
   100% {
@@ -7719,6 +7831,15 @@ h2 {
   opacity: 0.42;
 }
 
+.motion-reduced .edge-flow {
+  opacity: 0.28;
+}
+
+.motion-reduced .edge-flow::before,
+.motion-reduced .edge-flow::after {
+  animation-duration: 22s;
+}
+
 .motion-reduced .timeline-ribbon-strand {
   animation-duration: 24s;
 }
@@ -7773,6 +7894,10 @@ h2 {
 .motion-off.lifeline-stage::after,
 .motion-off .timeline-ribbon-flow {
   opacity: 0 !important;
+}
+
+.motion-off .edge-flow-hints {
+  display: none;
 }
 
 .motion-off .time-signal,
