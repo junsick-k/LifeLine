@@ -9858,7 +9858,7 @@ function getPointDescription(point: TimelinePoint) {
 function renderModeLabel(mode: TimelineMode, year: string | null, month: string | null) {
   if (mode === "year") return "전체 연도";
   if (mode === "month") return `${year}년의 월`;
-  return `${year}년 ${Number(month)}월의 날짜`;
+  return `${year}년 ${Number(month)}월`;
 }
 
 function getKindSummary(items: ArchiveItem[]) {
