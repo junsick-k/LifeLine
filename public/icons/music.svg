@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" aria-label="music icon">
+  <defs><filter id="glow"><feGaussianBlur stdDeviation="1.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>
+  <path d="M38 14v30" stroke="currentColor" stroke-width="3" stroke-linecap="round" filter="url(#glow)"/>
+  <path d="M38 14l14 4v9l-14-4" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <ellipse cx="28" cy="46" rx="9" ry="6" transform="rotate(-18 28 46)" fill="currentColor" opacity=".85"/>
+  <path d="M18 20c3-4 7-6 12-6M15 30c2-3 5-5 9-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity=".45"/>
+</svg>

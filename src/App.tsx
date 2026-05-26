@@ -156,10 +156,21 @@ type AppSettings = {
   lifeMapMilestonesEnabled: boolean;
   lifeMapRangeEnabled: boolean;
   lifeMapRangeTargetAge: number;
+  keyboardShortcuts: KeyboardShortcuts;
   diaryPatterns: string[];
 };
 
 type MotionLevel = "full" | "reduced" | "off";
+
+type KeyboardShortcutAction =
+  | "timelinePrev"
+  | "timelineNext"
+  | "switchLifeMap"
+  | "switchTimeTravel"
+  | "goBack"
+  | "closeModal";
+
+type KeyboardShortcuts = Record<KeyboardShortcutAction, string>;
 
 type LifeMapMilestoneBasis = "age" | "date" | "year";
 type LifeMapMilestoneKind = "age" | "school" | "adult" | "custom";
@@ -404,6 +415,7 @@ type DateFilterMode = "all" | "this-year" | "recent-year" | "year" | "month" | "
 type ArchiveFilter = {
   kind: ArchiveKind | "all";
   detailTarget: string;
+  detailTargets: string[];
   dateMode: DateFilterMode;
   year: string;
   month: string;
@@ -479,6 +491,7 @@ const LIFE_RECORD_TAGS_STORAGE_KEY = "lifeline-record-tags";
 const LIFE_REMOVED_RECORDS_STORAGE_KEY = "lifeline-removed-records";
 const LIFE_DIRECT_IMPORTS_STORAGE_KEY = "lifeline-direct-imports";
 const LIFE_MAP_MILESTONES_STORAGE_KEY = "lifeline-map-milestones";
+const LIFE_FILTER_STORAGE_KEY = "lifeline-active-filter";
 const INTRO_DURATION_MS = 11200;
 const DEFAULT_DIARY_PATTERNS = ["diary", "journal", "haema", "일기", "yyyy-mm", "yyyymm", "yy-mm-dd"];
 const DEFAULT_BOOKMARK_CATEGORY_ID = "other";
@@ -571,8 +584,34 @@ const DEFAULT_SETTINGS: AppSettings = {
   lifeMapMilestonesEnabled: true,
   lifeMapRangeEnabled: false,
   lifeMapRangeTargetAge: 100,
+  keyboardShortcuts: {
+    timelinePrev: "ArrowLeft",
+    timelineNext: "ArrowRight",
+    switchLifeMap: "ArrowUp",
+    switchTimeTravel: "ArrowDown",
+    goBack: "Backspace",
+    closeModal: "Escape"
+  },
   diaryPatterns: DEFAULT_DIARY_PATTERNS
 };
+
+const KEYBOARD_SHORTCUT_LABELS: Record<KeyboardShortcutAction, string> = {
+  timelinePrev: "시간선 왼쪽 이동",
+  timelineNext: "시간선 오른쪽 이동",
+  switchLifeMap: "생애지도 전환",
+  switchTimeTravel: "시간여행 전환",
+  goBack: "뒤로가기",
+  closeModal: "팝업 닫기"
+};
+
+const KEYBOARD_SHORTCUT_ORDER: KeyboardShortcutAction[] = [
+  "timelinePrev",
+  "timelineNext",
+  "switchLifeMap",
+  "switchTimeTravel",
+  "goBack",
+  "closeModal"
+];
 
 const DEFAULT_LIFE_MAP_MILESTONES: LifeMapMilestoneConfig[] = [
   { id: "age-10", name: "10살", type: "age", value: "10", kind: "age", isDefault: true, isVisible: true, createdAt: "system", updatedAt: "system" },
@@ -810,6 +849,7 @@ const RECORD_ICON_REGISTRY: Record<
 const EMPTY_FILTER: ArchiveFilter = {
   kind: "all",
   detailTarget: "",
+  detailTargets: [],
   dateMode: "all",
   year: "",
   month: "",
@@ -843,7 +883,7 @@ function App() {
   const [analysisProgress, setAnalysisProgress] = useState<AnalysisProgress | null>(null);
   const [transitionDirection, setTransitionDirection] = useState<TransitionDirection>("forward");
   const [drillTransition, setDrillTransition] = useState<DrillTransition | null>(null);
-  const [filter, setFilter] = useState<ArchiveFilter>(EMPTY_FILTER);
+  const [filter, setFilter] = useState<ArchiveFilter>(() => loadArchiveFilter());
   const [isFilterOpen, setIsFilterOpen] = useState(false);
   const [isEventPanelOpen, setIsEventPanelOpen] = useState(false);
   const [isStatsOpen, setIsStatsOpen] = useState(false);
@@ -1075,6 +1115,10 @@ function App() {
   useEffect(() => {
     saveAppSettings(settings);
   }, [settings]);
+
+  useEffect(() => {
+    saveArchiveFilter(filter);
+  }, [filter]);
 
   useEffect(() => {
     saveScanLog(scanLog);
@@ -1334,6 +1378,143 @@ function App() {
   useEffect(() => {
     setTimelineTravelPage((currentPage) => Math.min(currentPage, maxTimelineTravelPage));
   }, [maxTimelineTravelPage]);
+
+  useEffect(() => {
+    function handleTimelineKeyDown(event: globalThis.KeyboardEvent) {
+      if (introState !== "ready") return;
+
+      const shortcuts = settings.keyboardShortcuts;
+      const isTyping = isShortcutInputTarget(event.target);
+
+      if (isShortcutMatch(event, shortcuts.closeModal)) {
+        if (closeTopOverlay()) {
+          event.preventDefault();
+        }
+        return;
+      }
+
+      if (isTyping) return;
+
+      if (isShortcutMatch(event, shortcuts.goBack) || (event.altKey && event.key === "ArrowLeft")) {
+        event.preventDefault();
+        if (!closeTopOverlay()) {
+          goBack();
+        }
+        return;
+      }
+
+      if (hasOpenOverlay()) return;
+
+      if (isShortcutMatch(event, shortcuts.switchLifeMap)) {
+        event.preventDefault();
+        if (!isLifeMapMode) switchLifeViewMode("map");
+        return;
+      }
+
+      if (isShortcutMatch(event, shortcuts.switchTimeTravel)) {
+        event.preventDefault();
+        if (lifeViewMode !== "travel") switchLifeViewMode("travel");
+        return;
+      }
+
+      if (isShortcutMatch(event, shortcuts.timelinePrev) && canMoveCurrentTimelineUnit(-1)) {
+        event.preventDefault();
+        moveCurrentTimelineUnit(-1);
+      }
+
+      if (isShortcutMatch(event, shortcuts.timelineNext) && canMoveCurrentTimelineUnit(1)) {
+        event.preventDefault();
+        moveCurrentTimelineUnit(1);
+      }
+    }
+
+    function handleMouseBack(event: globalThis.MouseEvent) {
+      if (event.button !== 3 || introState !== "ready") return;
+      event.preventDefault();
+      if (!closeTopOverlay()) {
+        goBack();
+      }
+    }
+
+    window.addEventListener("keydown", handleTimelineKeyDown);
+    window.addEventListener("auxclick", handleMouseBack);
+    window.addEventListener("mousedown", handleMouseBack);
+    return () => {
+      window.removeEventListener("keydown", handleTimelineKeyDown);
+      window.removeEventListener("auxclick", handleMouseBack);
+      window.removeEventListener("mousedown", handleMouseBack);
+    };
+  }, [
+    deleteRequest,
+    introState,
+    isEventPanelOpen,
+    isFilterOpen,
+    isLifeMapMode,
+    isPathPanelOpen,
+    isSettingsOpen,
+    isStatsOpen,
+    isTodayMemoriesOpen,
+    isUnknownFilesOpen,
+    lifeViewMode,
+    maxTimelineTravelPage,
+    mode,
+    selectedMonth,
+    selectedPoint,
+    selectedYear,
+    settings.keyboardShortcuts,
+    timelineTravelPage,
+    timelineView
+  ]);
+
+  function hasOpenOverlay() {
+    return Boolean(
+      isPathPanelOpen ||
+      isFilterOpen ||
+      isEventPanelOpen ||
+      isSettingsOpen ||
+      isTodayMemoriesOpen ||
+      isStatsOpen ||
+      isUnknownFilesOpen ||
+      deleteRequest
+    );
+  }
+
+  function closeTopOverlay() {
+    if (deleteRequest) {
+      setDeleteRequest(null);
+      return true;
+    }
+    if (isSettingsOpen) {
+      setIsSettingsOpen(false);
+      return true;
+    }
+    if (isEventPanelOpen) {
+      setIsEventPanelOpen(false);
+      return true;
+    }
+    if (isFilterOpen) {
+      setIsFilterOpen(false);
+      return true;
+    }
+    if (isStatsOpen) {
+      setIsStatsOpen(false);
+      return true;
+    }
+    if (isTodayMemoriesOpen) {
+      setIsTodayMemoriesOpen(false);
+      return true;
+    }
+    if (isUnknownFilesOpen) {
+      setIsUnknownFilesOpen(false);
+      return true;
+    }
+    if (isPathPanelOpen) {
+      setIsPathPanelOpen(false);
+      return true;
+    }
+
+    return false;
+  }
 
   function playAppSound(path: string, volume = 1) {
     playConfiguredSound(settings, path, volume);
@@ -1977,10 +2158,49 @@ function App() {
   function moveCalendarMonth(offset: number) {
     if (!selectedYear || !selectedMonth) return;
 
+    playAppSound(SOUND_PATHS.timelineMove, 0.38);
     const nextDate = new Date(Number(selectedYear), Number(selectedMonth) - 1 + offset, 1);
     setSelectedYear(String(nextDate.getFullYear()));
     setSelectedMonth(String(nextDate.getMonth() + 1).padStart(2, "0"));
     setSelectedPoint(null);
+  }
+
+  function moveSelectedDay(offset: number) {
+    if (!selectedPoint || !isFullDate(selectedPoint.id)) return;
+
+    playAppSound(SOUND_PATHS.timelineMove, 0.38);
+    const [year, month, day] = selectedPoint.id.split("-").map(Number);
+    const nextDate = new Date(year, month - 1, day + offset);
+    const nextDateId = toDateInputValue(nextDate);
+    const nextItems = items.filter((item) => item.date === nextDateId);
+
+    setSelectedYear(String(nextDate.getFullYear()));
+    setSelectedMonth(String(nextDate.getMonth() + 1).padStart(2, "0"));
+    setSelectedPoint(buildDatePoint(nextDateId, nextItems, profile?.birthDate));
+  }
+
+  function canMoveCurrentTimelineUnit(offset: number) {
+    if (selectedPoint && isFullDate(selectedPoint.id)) return true;
+    if (mode === "day" && selectedYear && selectedMonth) return true;
+    if (lifeViewMode !== "travel" || mode !== "year" || timelineView !== "line") return false;
+    const nextPage = timelineTravelPage + offset;
+    return nextPage >= 0 && nextPage <= maxTimelineTravelPage;
+  }
+
+  function moveCurrentTimelineUnit(offset: number) {
+    if (selectedPoint && isFullDate(selectedPoint.id)) {
+      moveSelectedDay(offset);
+      return;
+    }
+
+    if (mode === "day" && selectedYear && selectedMonth) {
+      moveCalendarMonth(offset);
+      return;
+    }
+
+    if (canMoveCurrentTimelineUnit(offset)) {
+      moveTimelineTravelPage(offset);
+    }
   }
 
   function moveTimelineTravelPage(offset: number) {
@@ -2703,6 +2923,7 @@ function App() {
             eventCategories={eventCategories}
             recordTags={recordTags}
             onBack={goBack}
+            onMoveDay={moveSelectedDay}
             onAddEvent={addLifeEvent}
             onUpdateEvent={updateLifeEvent}
             onRemoveEvent={removeLifeEvent}
@@ -2713,7 +2934,7 @@ function App() {
         ) : (
           <>
             <div className="timeline-meta">
-              {mode === "year" ? null : <span>{renderModeLabel(mode, selectedYear, selectedMonth)}</span>}
+              {mode === "year" ? null : <strong className="timeline-context-title">{renderModeLabel(mode, selectedYear, selectedMonth)}</strong>}
               <div className="life-view-switch" data-active-mode={lifeViewMode} aria-label="생애 보기 모드">
                 <button
                   type="button"
@@ -4154,9 +4375,24 @@ function FilterPanel({
     [detailTargetOptions, filter.kind]
   );
   const activeDetailTarget = detailTargetOptions.find((option) => option.key === filter.detailTarget);
+  const activeDetailTargets = filter.detailTargets
+    .map((key) => detailTargetOptions.find((option) => option.key === key))
+    .filter((option): option is FilterDetailTargetOption => Boolean(option));
 
   function updateFilter(partial: Partial<ArchiveFilter>) {
     onChange({ ...filter, ...partial });
+  }
+
+  function addDetailTarget() {
+    if (!filter.detailTarget || filter.detailTargets.includes(filter.detailTarget)) return;
+    updateFilter({ detailTargets: [...filter.detailTargets, filter.detailTarget], detailTarget: "" });
+  }
+
+  function removeDetailTarget(targetKey: string) {
+    updateFilter({
+      detailTargets: filter.detailTargets.filter((key) => key !== targetKey),
+      detailTarget: filter.detailTarget === targetKey ? "" : filter.detailTarget
+    });
   }
 
   return (
@@ -4188,7 +4424,7 @@ function FilterPanel({
             <span className="select-shell">
               <select
                 value={filter.kind}
-                onChange={(event) => updateFilter({ kind: event.target.value as ArchiveKind | "all", detailTarget: "" })}
+                onChange={(event) => updateFilter({ kind: event.target.value as ArchiveKind | "all", detailTarget: "", detailTargets: [] })}
               >
                 <option value="all">전체</option>
                 <option value="photo">사진</option>
@@ -4241,6 +4477,9 @@ function FilterPanel({
                   ))}
                 </select>
               </span>
+              <button type="button" className="filter-target-add-button" onClick={addDetailTarget} disabled={!filter.detailTarget || filter.detailTargets.includes(filter.detailTarget)}>
+                대상 추가
+              </button>
             </label>
           ) : null}
 
@@ -4301,10 +4540,20 @@ function FilterPanel({
                   : `${searchGroups.length.toLocaleString()}개 날짜 발견`}
             </span>
           </div>
-          {filter.kind !== "all" || filter.detailTarget || filter.searchQuery ? (
+          {filter.kind !== "all" || filter.detailTargets.length > 0 || filter.detailTarget || filter.searchQuery ? (
             <p className="filter-active-summary">
-              {summarizeActiveFilter(filter, activeDetailTarget, itemCount)}
+              {summarizeActiveFilter(filter, activeDetailTargets[0] ?? activeDetailTarget, itemCount)}
             </p>
+          ) : null}
+          {activeDetailTargets.length > 0 ? (
+            <div className="filter-chip-row" aria-label="적용 중인 세부 대상">
+              {activeDetailTargets.map((target) => (
+                <button type="button" key={target.key} onClick={() => removeDetailTarget(target.key)}>
+                  {target.platform === "kakao" ? "카카오톡" : "디스코드"}: {target.label}
+                  <span aria-hidden="true">×</span>
+                </button>
+              ))}
+            </div>
           ) : null}
           {searchError ? <p>{searchError}</p> : null}
           <div className="tool-result-list">
@@ -4400,6 +4649,8 @@ function SettingsPanel({
   const directImportFreshness = importFreshness.find((entry) => entry.id === "direct") ?? null;
   const [diaryPatternText, setDiaryPatternText] = useState(settings.diaryPatterns.join("\n"));
   const [activeGuideId, setActiveGuideId] = useState<string | null>(null);
+  const [editingShortcut, setEditingShortcut] = useState<KeyboardShortcutAction | null>(null);
+  const [shortcutMessage, setShortcutMessage] = useState("");
   const activeGuide = activeGuideId ? IMPORT_GUIDES[activeGuideId] : null;
 
   useEffect(() => {
@@ -4409,6 +4660,51 @@ function SettingsPanel({
   function applyDiaryPatterns() {
     const patterns = parseDiaryPatternText(diaryPatternText);
     onSettingsChange({ diaryPatterns: patterns.length > 0 ? patterns : DEFAULT_DIARY_PATTERNS });
+  }
+
+  useEffect(() => {
+    if (!editingShortcut) return;
+    const action = editingShortcut;
+
+    function handleShortcutCapture(event: globalThis.KeyboardEvent) {
+      event.preventDefault();
+      event.stopPropagation();
+
+      if (event.key === "Escape") {
+        setEditingShortcut(null);
+        setShortcutMessage("");
+        return;
+      }
+
+      const nextKey = normalizeShortcutKey(event.key);
+      if (!nextKey || nextKey === "Process" || nextKey === "Unidentified") {
+        setShortcutMessage("인식할 수 없는 키입니다. 다른 키를 눌러주세요.");
+        return;
+      }
+
+      if (hasDuplicateShortcut(settings.keyboardShortcuts, action, nextKey)) {
+        setShortcutMessage("이미 다른 기능에 사용 중인 키입니다.");
+        return;
+      }
+
+      onSettingsChange({
+        keyboardShortcuts: {
+          ...settings.keyboardShortcuts,
+          [action]: nextKey
+        }
+      });
+      setShortcutMessage(`${KEYBOARD_SHORTCUT_LABELS[action]} 단축키를 ${formatShortcutKey(nextKey)}로 변경했습니다.`);
+      setEditingShortcut(null);
+    }
+
+    window.addEventListener("keydown", handleShortcutCapture, true);
+    return () => window.removeEventListener("keydown", handleShortcutCapture, true);
+  }, [editingShortcut, onSettingsChange, settings.keyboardShortcuts]);
+
+  function resetKeyboardShortcuts() {
+    onSettingsChange({ keyboardShortcuts: DEFAULT_SETTINGS.keyboardShortcuts });
+    setEditingShortcut(null);
+    setShortcutMessage("키보드 단축키를 기본값으로 되돌렸습니다.");
   }
 
   return (
@@ -4567,6 +4863,37 @@ function SettingsPanel({
             </div>
           </section>
 
+            </div>
+          </details>
+
+          <details className="settings-accordion-section">
+            <summary><span>키보드 단축키</span><small>방향키, 뒤로가기, 팝업 닫기</small></summary>
+            <div className="settings-accordion-body">
+              <section className="tool-card tool-card-wide shortcut-settings-card">
+                <strong>키보드 단축키</strong>
+                <p>입력창에 커서가 있을 때는 단축키가 동작하지 않습니다. 변경 중에는 원하는 키를 한 번 눌러 저장하세요.</p>
+                <div className="shortcut-settings-list">
+                  {KEYBOARD_SHORTCUT_ORDER.map((action) => (
+                    <article key={action} className={editingShortcut === action ? "is-recording" : ""}>
+                      <div>
+                        <b>{KEYBOARD_SHORTCUT_LABELS[action]}</b>
+                        <span>{editingShortcut === action ? "새 키를 입력하세요. Esc는 취소입니다." : `${formatShortcutKey(settings.keyboardShortcuts[action])} 키 사용 중`}</span>
+                      </div>
+                      <kbd>{formatShortcutKey(settings.keyboardShortcuts[action])}</kbd>
+                      <button type="button" onClick={() => {
+                        setEditingShortcut(action);
+                        setShortcutMessage("");
+                      }}>
+                        변경
+                      </button>
+                    </article>
+                  ))}
+                </div>
+                {shortcutMessage ? <p className="shortcut-settings-message">{shortcutMessage}</p> : null}
+                <div className="tool-actions">
+                  <button type="button" onClick={resetKeyboardShortcuts}>기본값 복원</button>
+                </div>
+              </section>
             </div>
           </details>
 
@@ -5256,6 +5583,7 @@ function DayDetail({
   eventCategories,
   recordTags,
   onBack,
+  onMoveDay,
   onAddEvent,
   onUpdateEvent,
   onRemoveEvent,
@@ -5269,6 +5597,7 @@ function DayDetail({
   eventCategories: BookmarkCategory[];
   recordTags: RecordTagMap;
   onBack: () => void;
+  onMoveDay: (offset: number) => void;
   onAddEvent: (event: Omit<LifeEvent, "id" | "createdAt">) => void;
   onUpdateEvent: (id: string, updates: Pick<LifeEvent, "title" | "description"> & { categoryId?: string }) => void;
   onRemoveEvent: (id: string) => void;
@@ -5647,6 +5976,14 @@ function DayDetail({
       <button type="button" className="day-detail-back" onClick={onBack} aria-label="뒤로" title="뒤로">
         ←
       </button>
+      <div className="day-detail-stepper" aria-label="day navigation">
+        <button type="button" onClick={() => onMoveDay(-1)} aria-label="previous day">
+          &larr;
+        </button>
+        <button type="button" onClick={() => onMoveDay(1)} aria-label="next day">
+          &rarr;
+        </button>
+      </div>
 
       <div className="day-detail-header">
         <div>
@@ -7267,10 +7604,11 @@ function hasVisualPreview(item: ArchiveItem) {
 function applyArchiveFilter(items: ArchiveItem[], filter: ArchiveFilter) {
   const range = getFilterDateRange(filter);
   const searchPathSet = new Set(filter.searchItemPaths);
+  const detailTargetSet = new Set(filter.detailTargets.length > 0 ? filter.detailTargets : filter.detailTarget ? [filter.detailTarget] : []);
 
   return items.filter((item) => {
     if (filter.kind !== "all" && item.kind !== filter.kind) return false;
-    if (filter.detailTarget && getFilterDetailTargetKey(item) !== filter.detailTarget) return false;
+    if (detailTargetSet.size > 0 && !detailTargetSet.has(getFilterDetailTargetKey(item))) return false;
     if (filter.searchQuery && !searchPathSet.has(item.path)) return false;
     if (item.date === "unknown") return !range.start && !range.end;
     if (range.start && item.date < range.start) return false;
@@ -7798,7 +8136,8 @@ function toDateInputValue(date: Date) {
 
 function getActiveFilterCount(filter: ArchiveFilter) {
   return Number(filter.kind !== "all")
-    + Number(Boolean(filter.detailTarget))
+    + filter.detailTargets.length
+    + Number(Boolean(filter.detailTarget && filter.detailTargets.length === 0))
     + Number(filter.dateMode !== "all")
     + Number(Boolean(filter.searchQuery));
 }
@@ -7942,6 +8281,7 @@ function normalizeAppSettings(settings?: Partial<AppSettings>): AppSettings {
     lifeMapMilestonesEnabled: Boolean(mergedSettings.lifeMapMilestonesEnabled),
     lifeMapRangeEnabled: Boolean(mergedSettings.lifeMapRangeEnabled),
     lifeMapRangeTargetAge: normalizeLifeMapRangeTargetAge(mergedSettings.lifeMapRangeTargetAge),
+    keyboardShortcuts: normalizeKeyboardShortcuts(mergedSettings.keyboardShortcuts),
     diaryPatterns: Array.isArray(diaryPatterns) && diaryPatterns.length > 0
       ? diaryPatterns
       : DEFAULT_DIARY_PATTERNS
@@ -7969,6 +8309,119 @@ function sanitizeSettingsForBackup(settings: AppSettings): AppSettings {
 
 function saveAppSettings(settings: AppSettings) {
   window.localStorage.setItem(LIFE_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+}
+
+function loadArchiveFilter(): ArchiveFilter {
+  try {
+    const rawFilter = window.localStorage.getItem(LIFE_FILTER_STORAGE_KEY);
+    if (!rawFilter) return EMPTY_FILTER;
+    return normalizeArchiveFilter(JSON.parse(rawFilter));
+  } catch {
+    return EMPTY_FILTER;
+  }
+}
+
+function saveArchiveFilter(filter: ArchiveFilter) {
+  window.localStorage.setItem(LIFE_FILTER_STORAGE_KEY, JSON.stringify(normalizeArchiveFilter(filter)));
+}
+
+function normalizeArchiveFilter(value: unknown): ArchiveFilter {
+  const source = value && typeof value === "object" ? value as Partial<ArchiveFilter> : {};
+  const detailTargets = Array.isArray(source.detailTargets)
+    ? source.detailTargets.filter((target): target is string => typeof target === "string" && target.trim().length > 0)
+    : typeof source.detailTarget === "string" && source.detailTarget.trim()
+      ? [source.detailTarget]
+      : [];
+
+  return {
+    kind: isArchiveKindOrAll(source.kind) ? source.kind : "all",
+    detailTarget: typeof source.detailTarget === "string" ? source.detailTarget : "",
+    detailTargets: [...new Set(detailTargets)],
+    dateMode: isDateFilterMode(source.dateMode) ? source.dateMode : "all",
+    year: typeof source.year === "string" ? source.year : "",
+    month: typeof source.month === "string" ? source.month : "",
+    startDate: typeof source.startDate === "string" ? source.startDate : "",
+    endDate: typeof source.endDate === "string" ? source.endDate : "",
+    searchQuery: typeof source.searchQuery === "string" ? source.searchQuery : "",
+    searchItemPaths: Array.isArray(source.searchItemPaths)
+      ? source.searchItemPaths.filter((path): path is string => typeof path === "string")
+      : []
+  };
+}
+
+function isDateFilterMode(value: unknown): value is DateFilterMode {
+  return value === "all" || value === "this-year" || value === "recent-year" || value === "year" || value === "month" || value === "custom";
+}
+
+function isArchiveKindOrAll(value: unknown): value is ArchiveKind | "all" {
+  return value === "all" || value === "photo" || value === "video" || value === "diary" || value === "chat" || value === "text" || value === "music" || value === "calendar" || value === "location" || value === "other" || value === "unknown";
+}
+
+function isShortcutInputTarget(target: EventTarget | null) {
+  if (!(target instanceof HTMLElement)) return false;
+  const tagName = target.tagName.toLowerCase();
+  return (
+    target.isContentEditable ||
+    tagName === "input" ||
+    tagName === "textarea" ||
+    tagName === "select" ||
+    target.closest("[contenteditable='true']") !== null
+  );
+}
+
+function isShortcutMatch(event: globalThis.KeyboardEvent, shortcut: string) {
+  return normalizeShortcutKey(event.key) === normalizeShortcutKey(shortcut);
+}
+
+function normalizeShortcutKey(value: string) {
+  if (!value) return "";
+  const aliases: Record<string, string> = {
+    Esc: "Escape",
+    Spacebar: " ",
+    Space: " ",
+    Left: "ArrowLeft",
+    Right: "ArrowRight",
+    Up: "ArrowUp",
+    Down: "ArrowDown"
+  };
+  return aliases[value] ?? value;
+}
+
+function formatShortcutKey(value: string) {
+  const normalized = normalizeShortcutKey(value);
+  const labels: Record<string, string> = {
+    ArrowLeft: "←",
+    ArrowRight: "→",
+    ArrowUp: "↑",
+    ArrowDown: "↓",
+    Backspace: "Backspace",
+    Escape: "Esc",
+    Enter: "Enter",
+    Tab: "Tab",
+    " ": "Space"
+  };
+  return labels[normalized] ?? normalized.toUpperCase();
+}
+
+function normalizeKeyboardShortcuts(value: unknown): KeyboardShortcuts {
+  const source = value && typeof value === "object" ? (value as Partial<KeyboardShortcuts>) : {};
+  const normalized = { ...DEFAULT_SETTINGS.keyboardShortcuts };
+
+  KEYBOARD_SHORTCUT_ORDER.forEach((action) => {
+    const key = source[action];
+    if (typeof key === "string" && key.trim()) {
+      normalized[action] = normalizeShortcutKey(key.trim());
+    }
+  });
+
+  return normalized;
+}
+
+function hasDuplicateShortcut(shortcuts: KeyboardShortcuts, action: KeyboardShortcutAction, nextKey: string) {
+  const normalizedKey = normalizeShortcutKey(nextKey);
+  return KEYBOARD_SHORTCUT_ORDER.some(
+    (otherAction) => otherAction !== action && normalizeShortcutKey(shortcuts[otherAction]) === normalizedKey
+  );
 }
 
 function parseDiaryPatternText(value: string) {
@@ -8471,7 +8924,8 @@ function clearLocalLifeData() {
     LIFE_RECORD_TAGS_STORAGE_KEY,
     LIFE_REMOVED_RECORDS_STORAGE_KEY,
     LIFE_DIRECT_IMPORTS_STORAGE_KEY,
-    LIFE_MAP_MILESTONES_STORAGE_KEY
+    LIFE_MAP_MILESTONES_STORAGE_KEY,
+    LIFE_FILTER_STORAGE_KEY
   ].forEach((key) => window.localStorage.removeItem(key));
 }
 

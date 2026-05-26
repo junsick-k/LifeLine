@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" aria-label="other file icon">
+  <defs><filter id="glow"><feGaussianBlur stdDeviation="1.1" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>
+  <path d="M18 10h22l8 8v36H18V10z" stroke="currentColor" stroke-width="3" stroke-linejoin="round" filter="url(#glow)"/>
+  <path d="M40 10v10h10" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>
+  <circle cx="27" cy="36" r="3" fill="currentColor" opacity=".75"/>
+  <circle cx="37" cy="36" r="3" fill="currentColor" opacity=".75"/>
+</svg>

@@ -593,23 +593,30 @@ h2 {
 }
 
 .path-toggle {
-  display: grid;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 100%;
   border: 1px solid rgba(228, 179, 99, 0.16);
   min-height: 44px;
   border-radius: 999px;
-  padding: 8px 14px;
+  padding: 8px 18px;
   color: #f7ffe9;
   background: rgba(5, 10, 7, 0.56);
   box-shadow: 0 24px 80px rgba(0, 0, 0, 0.24);
-  text-align: left;
+  text-align: center;
   backdrop-filter: blur(18px);
+  line-height: 1;
 }
 
 .path-toggle span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: #f2d6a2;
   font-size: 0;
   font-weight: 950;
+  line-height: 1;
 }
 
 .path-toggle span::before {
@@ -890,6 +897,65 @@ h2 {
 .tool-card strong {
   color: #f8e8c6;
   font-size: 1rem;
+}
+
+.shortcut-settings-card {
+  min-height: auto;
+}
+
+.shortcut-settings-list {
+  display: grid;
+  gap: 10px;
+}
+
+.shortcut-settings-list article {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid rgba(228, 179, 99, 0.12);
+  border-radius: 18px;
+  padding: 12px;
+  background: rgba(255, 255, 255, 0.035);
+  transition: border-color 180ms ease, background 180ms ease, box-shadow 180ms ease;
+}
+
+.shortcut-settings-list article.is-recording {
+  border-color: rgba(244, 196, 107, 0.42);
+  background: rgba(244, 196, 107, 0.08);
+  box-shadow: 0 0 28px rgba(228, 179, 99, 0.12);
+}
+
+.shortcut-settings-list b {
+  display: block;
+  color: #fff4da;
+  font-size: 0.95rem;
+}
+
+.shortcut-settings-list span {
+  display: block;
+  margin-top: 3px;
+  color: rgba(239, 247, 232, 0.58);
+  font-size: 0.78rem;
+}
+
+.shortcut-settings-list kbd {
+  min-width: 58px;
+  border: 1px solid rgba(228, 179, 99, 0.22);
+  border-radius: 999px;
+  padding: 7px 12px;
+  color: #ffd98b;
+  background: rgba(0, 0, 0, 0.28);
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 850;
+  text-align: center;
+}
+
+.shortcut-settings-message {
+  margin: 0;
+  color: rgba(255, 225, 169, 0.84);
+  font-size: 0.82rem;
 }
 
 .tool-card p,
@@ -1563,6 +1629,43 @@ h2 {
 .select-shell select:focus {
   border-color: rgba(228, 179, 99, 0.38);
   box-shadow: 0 0 0 3px rgba(228, 179, 99, 0.08);
+}
+
+.filter-target-add-button {
+  width: fit-content;
+  border: 1px solid rgba(228, 179, 99, 0.18);
+  border-radius: 999px;
+  padding: 9px 13px;
+  color: #f8e8c6;
+  background: rgba(228, 179, 99, 0.08);
+  font-size: 0.78rem;
+  font-weight: 900;
+}
+
+.filter-target-add-button:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.filter-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.filter-chip-row button {
+  border: 1px solid rgba(228, 179, 99, 0.18);
+  border-radius: 999px;
+  padding: 8px 11px;
+  color: rgba(248, 232, 198, 0.82);
+  background: rgba(228, 179, 99, 0.075);
+  font-size: 0.78rem;
+  font-weight: 850;
+}
+
+.filter-chip-row button span {
+  margin-left: 7px;
+  color: rgba(248, 232, 198, 0.52);
 }
 
 .filter-panel-foot {
@@ -2279,6 +2382,24 @@ h2 {
 .timeline-meta span {
   color: rgba(239, 247, 232, 0.88);
   font-weight: 900;
+}
+
+.timeline-context-title {
+  display: inline-flex;
+  align-items: center;
+  order: 99;
+  min-height: 42px;
+  margin-left: auto;
+  color: #f4ffe9;
+  font-size: clamp(1.5rem, 2.6vw, 2.45rem);
+  font-weight: 950;
+  letter-spacing: -0.055em;
+  line-height: 1;
+  opacity: 0.92;
+  text-shadow:
+    0 0 22px rgba(228, 179, 99, 0.14),
+    0 14px 42px rgba(0, 0, 0, 0.38);
+  white-space: nowrap;
 }
 
 .timeline-meta small {
@@ -5652,6 +5773,35 @@ h2 {
   line-height: 1;
 }
 
+.day-detail-stepper {
+  position: sticky;
+  top: 54px;
+  z-index: 12;
+  display: inline-flex;
+  gap: 7px;
+  align-self: flex-end;
+  margin: 6px 0 -42px auto;
+}
+
+.day-detail-stepper button {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border: 1px solid rgba(228, 179, 99, 0.2);
+  border-radius: 999px;
+  padding: 0;
+  color: #f8e8c6;
+  background: rgba(228, 179, 99, 0.08);
+  font-size: 0.95rem;
+  font-weight: 950;
+}
+
+.day-detail-stepper button:hover {
+  border-color: rgba(228, 179, 99, 0.45);
+  background: rgba(228, 179, 99, 0.15);
+}
+
 .day-detail-header {
   display: flex;
   align-items: start;
@@ -7847,6 +7997,14 @@ h2 {
     top: 330px;
     width: calc(100vw - 48px);
     flex-wrap: wrap;
+  }
+
+  .timeline-context-title {
+    order: 2;
+    width: 100%;
+    margin-left: 0;
+    font-size: clamp(1.6rem, 9vw, 2.6rem);
+    white-space: normal;
   }
 
   .timeline-era-note {

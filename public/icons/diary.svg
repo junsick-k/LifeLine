@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" aria-label="diary icon">
+  <defs><filter id="glow"><feGaussianBlur stdDeviation="1.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>
+  <path d="M18 12h26a4 4 0 0 1 4 4v36H20a4 4 0 0 1-4-4V14a2 2 0 0 1 2-2z" stroke="currentColor" stroke-width="3" stroke-linejoin="round" filter="url(#glow)"/>
+  <path d="M22 12v40" stroke="currentColor" stroke-width="2.4" opacity=".65"/>
+  <path d="M29 25h12M29 33h10M29 41h7" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" opacity=".8"/>
+  <path d="M43 18l2 2 2-2" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity=".75"/>
+</svg>

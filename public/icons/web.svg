@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" aria-label="web icon">
+  <defs><filter id="glow"><feGaussianBlur stdDeviation="1.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>
+  <circle cx="32" cy="32" r="20" stroke="currentColor" stroke-width="3" filter="url(#glow)"/>
+  <path d="M12 32h40M32 12c6 6 9 13 9 20s-3 14-9 20M32 12c-6 6-9 13-9 20s3 14 9 20" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" opacity=".85"/>
+  <path d="M18 22c4 2 9 3 14 3s10-1 14-3M18 42c4-2 9-3 14-3s10 1 14 3" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity=".55"/>
+</svg>
