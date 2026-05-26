@@ -678,7 +678,6 @@ h2 {
 .path-picker-row button,
 .path-actions button,
 .timeline-meta button,
-.drawer-header button,
 .settings-toggle {
   border: 1px solid rgba(228, 179, 99, 0.2);
   color: #071009;
@@ -810,13 +809,6 @@ h2 {
   width: min(1120px, calc(100vw - 44px));
   max-height: calc(100vh - 44px);
   overflow: auto;
-}
-
-.settings-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
-  margin-top: 20px;
 }
 
 .settings-accordion {
@@ -998,13 +990,6 @@ h2 {
   gap: 8px;
 }
 
-.tool-divider {
-  width: 100%;
-  margin: 16px 0;
-  border: 0;
-  border-top: 1px solid rgba(228, 179, 99, 0.1);
-}
-
 .tool-actions button,
 .tool-card > button,
 .tool-result-list button,
@@ -1072,8 +1057,7 @@ h2 {
   background: rgba(0, 0, 0, 0.16);
 }
 
-.direct-import-list article,
-.import-freshness-grid article {
+.direct-import-list article {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 10px;
@@ -1084,15 +1068,13 @@ h2 {
   background: rgba(0, 0, 0, 0.16);
 }
 
-.direct-import-list article div,
-.import-freshness-grid article div {
+.direct-import-list article div {
   display: grid;
   gap: 3px;
   min-width: 0;
 }
 
-.direct-import-list b,
-.import-freshness-grid b {
+.direct-import-list b {
   overflow: hidden;
   color: #f8e8c6;
   text-overflow: ellipsis;
@@ -1100,9 +1082,7 @@ h2 {
 }
 
 .direct-import-list span,
-.direct-import-list small,
-.import-freshness-grid span,
-.import-freshness-grid small {
+.direct-import-list small {
   overflow: hidden;
   color: rgba(239, 247, 232, 0.5);
   font-size: 0.78rem;
@@ -1132,8 +1112,7 @@ h2 {
   font-weight: 900;
 }
 
-.direct-import-list button,
-.import-freshness-grid button {
+.direct-import-list button {
   border: 1px solid rgba(228, 179, 99, 0.16);
   border-radius: 999px;
   padding: 8px 11px;
@@ -1142,17 +1121,10 @@ h2 {
   font-weight: 900;
 }
 
-.direct-import-card,
-.import-freshness-card {
+.direct-import-card {
   background:
     radial-gradient(circle at 8% 10%, rgba(131, 220, 154, 0.06), transparent 34%),
     rgba(255, 255, 255, 0.035);
-}
-
-.import-freshness-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
 }
 
 .bookmark-category-card {
@@ -1712,76 +1684,6 @@ h2 {
 .event-panel-error {
   color: #ffe1a3;
   font-size: 0.86rem;
-}
-
-.naver-calendar-card {
-  border-color: rgba(3, 199, 90, 0.18);
-  background:
-    radial-gradient(circle at 0% 0%, rgba(3, 199, 90, 0.12), transparent 16rem),
-    rgba(255, 255, 255, 0.04);
-}
-
-.naver-status-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 12px;
-  padding: 10px 12px;
-  border: 1px solid rgba(228, 179, 99, 0.12);
-  border-radius: 16px;
-  color: rgba(239, 247, 232, 0.6);
-  background: rgba(255, 255, 255, 0.035);
-}
-
-.naver-status-row span {
-  color: #f8e8c6;
-  font-weight: 950;
-}
-
-.naver-status-row[data-connected="true"] span {
-  color: #8ff0a4;
-}
-
-.naver-status-row small,
-.naver-help-text {
-  color: rgba(239, 247, 232, 0.48);
-}
-
-.naver-calendar-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  margin-top: 14px;
-}
-
-.naver-calendar-grid label {
-  display: grid;
-  gap: 7px;
-  color: rgba(248, 232, 198, 0.72);
-  font-size: 0.78rem;
-  font-weight: 950;
-}
-
-.naver-calendar-grid input {
-  width: 100%;
-  min-width: 0;
-  border: 1px solid rgba(228, 179, 99, 0.13);
-  border-radius: 16px;
-  padding: 12px 13px;
-  color: #f7ffe9;
-  background: rgba(255, 255, 255, 0.055);
-  outline: none;
-}
-
-.naver-calendar-grid input:focus {
-  border-color: rgba(3, 199, 90, 0.36);
-  box-shadow: 0 0 0 3px rgba(3, 199, 90, 0.08);
-}
-
-.naver-calendar-wide-field,
-.naver-help-text {
-  grid-column: 1 / -1;
 }
 
 .progress-meter {
@@ -6302,8 +6204,7 @@ h2 {
 }
 
 .life-event-actions button:disabled,
-.life-event-list button:disabled,
-.naver-calendar-card button:disabled {
+.life-event-list button:disabled {
   cursor: not-allowed;
   opacity: 0.45;
 }
@@ -8043,10 +7944,6 @@ h2 {
   }
 
   .filter-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .settings-grid {
     grid-template-columns: 1fr;
   }
 

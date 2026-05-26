@@ -115,14 +115,6 @@ type DayRecordNavCard = DayOverviewChip & {
   iconId: RecordIconId;
   priority: number;
 };
-type DayFlowEntry = {
-  id: string;
-  timeLabel: string;
-  sortMinute: number | null;
-  title: string;
-  meta: string;
-};
-
 type ArchiveSearchDateGroup = {
   date: string;
   hits: ArchiveSearchHit[];
@@ -894,6 +886,7 @@ function App() {
   const [lifeEvents, setLifeEvents] = useState<LifeEvent[]>(() => loadLifeEvents());
   const [eventCategories, setEventCategories] = useState<BookmarkCategory[]>(() => loadBookmarkCategories());
   const [settings, setSettings] = useState<AppSettings>(() => loadAppSettings());
+  const [todayDate] = useState(() => toDateInputValue(new Date()));
   const [scanLog, setScanLog] = useState<ScanLogEntry[]>(() => loadScanLog());
   const [recordTags, setRecordTags] = useState<RecordTagMap>(() => loadRecordTags());
   const [removedRecords, setRemovedRecords] = useState<RemovedRecordBatch[]>(() => loadRemovedRecords());
@@ -1236,8 +1229,10 @@ function App() {
     };
   }, [isPathPanelOpen]);
 
-  const filterDetailTargets = useMemo(() => buildFilterDetailTargetOptions(items), [items]);
-  const visibleItems = useMemo(() => applyArchiveFilter(items, filter), [filter, items]);
+  const displayItems = useMemo(() => items.filter((item) => isArchiveItemVisibleToday(item, todayDate)), [items, todayDate]);
+  const displayLifeEvents = useMemo(() => lifeEvents.filter((event) => isDateVisibleToday(event.date, todayDate)), [lifeEvents, todayDate]);
+  const filterDetailTargets = useMemo(() => buildFilterDetailTargetOptions(displayItems), [displayItems]);
+  const visibleItems = useMemo(() => applyArchiveFilter(displayItems, filter), [displayItems, filter]);
 
   useEffect(() => {
     if (!isFilterOpen) return;
@@ -1281,13 +1276,13 @@ function App() {
 
     setIsQuickSearchLoading(true);
     const timer = window.setTimeout(() => {
-      setQuickSearchHits(searchIndexedArchiveItems(trimmedQuery, items));
-      setQuickSearchEventHits(searchLifeEvents(trimmedQuery, lifeEvents, eventCategories));
+      setQuickSearchHits(searchIndexedArchiveItems(trimmedQuery, displayItems));
+      setQuickSearchEventHits(searchLifeEvents(trimmedQuery, displayLifeEvents, eventCategories));
       setIsQuickSearchLoading(false);
     }, 360);
 
     return () => window.clearTimeout(timer);
-  }, [eventCategories, items, lifeEvents, quickSearchQuery]);
+  }, [displayItems, displayLifeEvents, eventCategories, quickSearchQuery]);
 
   const datedItems = useMemo(
     () => visibleItems.filter((item) => item.date !== "unknown"),
@@ -1300,8 +1295,8 @@ function App() {
   );
 
   const yearEventDates = useMemo(
-    () => lifeEvents.filter((event) => event.scope !== "minor").map((event) => event.date),
-    [lifeEvents]
+    () => displayLifeEvents.filter((event) => event.scope !== "minor").map((event) => event.date),
+    [displayLifeEvents]
   );
 
   const yearPoints = useMemo(
@@ -1310,7 +1305,7 @@ function App() {
   );
 
   const points = useMemo(() => {
-    const eventDates = lifeEvents
+    const eventDates = displayLifeEvents
       .filter((event) => mode !== "year" || event.scope !== "minor")
       .map((event) => event.date);
 
@@ -1339,14 +1334,14 @@ function App() {
     }
 
     return [];
-  }, [datedItems, lifeEvents, mode, profile?.birthDate, selectedMonth, selectedYear, yearPoints]);
+  }, [datedItems, displayLifeEvents, mode, profile?.birthDate, selectedMonth, selectedYear, yearPoints]);
 
-  const duplicateGroups = useMemo(() => getDuplicateGroups(items), [items]);
-  const todayMemories = useMemo(() => getTodayMemories(items), [items]);
-  const lifeStats = useMemo(() => buildLifeStats(items, lifeEvents, profile), [items, lifeEvents, profile]);
+  const duplicateGroups = useMemo(() => getDuplicateGroups(displayItems), [displayItems]);
+  const todayMemories = useMemo(() => getTodayMemories(displayItems), [displayItems]);
+  const lifeStats = useMemo(() => buildLifeStats(displayItems, displayLifeEvents, profile), [displayItems, displayLifeEvents, profile]);
   const quickSearchGroups = useMemo(
-    () => groupQuickSearchResultsByDate(quickSearchHits, quickSearchEventHits, new Map(items.map((item) => [item.path, item]))),
-    [items, quickSearchEventHits, quickSearchHits]
+    () => groupQuickSearchResultsByDate(quickSearchHits, quickSearchEventHits, new Map(displayItems.map((item) => [item.path, item]))),
+    [displayItems, quickSearchEventHits, quickSearchHits]
   );
   const quickSearchDateSet = useMemo(() => new Set(quickSearchGroups.map((group) => group.date)), [quickSearchGroups]);
   const isQuickSearchActive = quickSearchQuery.trim().length >= 2;
@@ -1446,6 +1441,7 @@ function App() {
     };
   }, [
     deleteRequest,
+    displayItems,
     introState,
     isEventPanelOpen,
     isFilterOpen,
@@ -1462,6 +1458,7 @@ function App() {
     selectedPoint,
     selectedYear,
     settings.keyboardShortcuts,
+    todayDate,
     timelineTravelPage,
     timelineView
   ]);
@@ -2160,6 +2157,7 @@ function App() {
 
     playAppSound(SOUND_PATHS.timelineMove, 0.38);
     const nextDate = new Date(Number(selectedYear), Number(selectedMonth) - 1 + offset, 1);
+    if (toMonthInputValue(nextDate) > todayDate.slice(0, 7)) return;
     setSelectedYear(String(nextDate.getFullYear()));
     setSelectedMonth(String(nextDate.getMonth() + 1).padStart(2, "0"));
     setSelectedPoint(null);
@@ -2172,7 +2170,8 @@ function App() {
     const [year, month, day] = selectedPoint.id.split("-").map(Number);
     const nextDate = new Date(year, month - 1, day + offset);
     const nextDateId = toDateInputValue(nextDate);
-    const nextItems = items.filter((item) => item.date === nextDateId);
+    if (nextDateId > todayDate) return;
+    const nextItems = displayItems.filter((item) => item.date === nextDateId);
 
     setSelectedYear(String(nextDate.getFullYear()));
     setSelectedMonth(String(nextDate.getMonth() + 1).padStart(2, "0"));
@@ -2180,8 +2179,11 @@ function App() {
   }
 
   function canMoveCurrentTimelineUnit(offset: number) {
-    if (selectedPoint && isFullDate(selectedPoint.id)) return true;
-    if (mode === "day" && selectedYear && selectedMonth) return true;
+    if (selectedPoint && isFullDate(selectedPoint.id)) return offset < 0 || selectedPoint.id < todayDate;
+    if (mode === "day" && selectedYear && selectedMonth) {
+      const nextDate = new Date(Number(selectedYear), Number(selectedMonth) - 1 + offset, 1);
+      return toMonthInputValue(nextDate) <= todayDate.slice(0, 7);
+    }
     if (lifeViewMode !== "travel" || mode !== "year" || timelineView !== "line") return false;
     const nextPage = timelineTravelPage + offset;
     return nextPage >= 0 && nextPage <= maxTimelineTravelPage;
@@ -2839,7 +2841,7 @@ function App() {
       {isSettingsOpen ? (
         <SettingsPanel
           settings={settings}
-          items={items}
+          items={displayItems}
           scannedFolders={scannedFolders}
           scanLog={scanLog}
           duplicateGroups={duplicateGroups}
@@ -2847,7 +2849,7 @@ function App() {
           removedRecords={removedRecords}
           directImports={directImports}
           eventCategories={eventCategories}
-          events={lifeEvents}
+          events={displayLifeEvents}
           onClose={() => setIsSettingsOpen(false)}
           onSettingsChange={(partialSettings) => setSettings((currentSettings) => ({ ...currentSettings, ...partialSettings }))}
           onAddBookmarkCategory={addBookmarkCategory}
@@ -2883,7 +2885,7 @@ function App() {
       {isStatsOpen ? (
         <LifeStatsPanel
           stats={lifeStats}
-          events={lifeEvents}
+          events={displayLifeEvents}
           categories={eventCategories}
           onClose={() => setIsStatsOpen(false)}
           onOpenTarget={openStatsTarget}
@@ -2918,8 +2920,8 @@ function App() {
         {selectedPoint ? (
           <DayDetail
             point={selectedPoint}
-            allItems={items}
-            events={getEventsForPoint(selectedPoint, lifeEvents)}
+            allItems={displayItems}
+            events={getEventsForPoint(selectedPoint, displayLifeEvents)}
             eventCategories={eventCategories}
             recordTags={recordTags}
             onBack={goBack}
@@ -3071,7 +3073,7 @@ function App() {
                 <span className="present-label" data-visible={shouldShowPresentLabel ? "true" : "false"}>오늘 / 현재</span>
                 {mode === "year" || mode === "month" || mode === "day" ? (
                   <TimelineEventMarkers
-                    events={lifeEvents}
+                    events={displayLifeEvents}
                     categories={eventCategories}
                     points={points}
                     mode={mode}
@@ -5502,8 +5504,12 @@ function buildDayRecordNavCards(displayItems: ArchiveItem[]): DayRecordNavCard[]
   return cards.sort((left, right) => left.priority - right.priority);
 }
 
-function buildDayFlowEntries(displayItems: ArchiveItem[], allDayItems: ArchiveItem[], events: LifeEvent[]): DayFlowEntry[] {
-  const entries: DayFlowEntry[] = [];
+function buildDayFlowEntries(
+  displayItems: ArchiveItem[],
+  allDayItems: ArchiveItem[],
+  events: LifeEvent[]
+): Array<{ id: string; timeLabel: string; sortMinute: number | null; title: string; meta: string }> {
+  const entries: Array<{ id: string; timeLabel: string; sortMinute: number | null; title: string; meta: string }> = [];
 
   if (allDayItems.some((item) => item.kind === "location")) {
     entries.push({
@@ -5692,7 +5698,7 @@ function DayDetail({
     [displayItems, events, hasLocationRecordForDate, point.items]
   );
   const dayRecordNavCards = useMemo(() => buildDayRecordNavCards(displayItems), [displayItems]);
-  const dayFlowEntries: DayFlowEntry[] = [];
+  const dayFlowEntries: Array<{ id: string; timeLabel: string; title: string; meta: string }> = [];
   const overviewMediaItems = useMemo(
     () => displayItems.filter((item) => item.kind === "photo" || item.kind === "video").slice(0, 8),
     [displayItems]
@@ -8132,6 +8138,24 @@ function toDateInputValue(date: Date) {
     String(date.getMonth() + 1).padStart(2, "0"),
     String(date.getDate()).padStart(2, "0")
   ].join("-");
+}
+
+function toMonthInputValue(date: Date) {
+  return [
+    date.getFullYear(),
+    String(date.getMonth() + 1).padStart(2, "0")
+  ].join("-");
+}
+
+function isArchiveItemVisibleToday(item: ArchiveItem, todayDate: string) {
+  return item.date === "unknown" || isDateVisibleToday(item.date, todayDate);
+}
+
+function isDateVisibleToday(date: string, todayDate: string) {
+  if (isFullDate(date)) return date <= todayDate;
+  if (/^\d{4}-\d{2}$/.test(date)) return date <= todayDate.slice(0, 7);
+  if (/^\d{4}$/.test(date)) return date <= todayDate.slice(0, 4);
+  return true;
 }
 
 function getActiveFilterCount(filter: ArchiveFilter) {
