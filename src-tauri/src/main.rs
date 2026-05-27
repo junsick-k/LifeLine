@@ -276,7 +276,7 @@ fn scan_files_sync(
                                 "recognized".to_string()
                             },
                             reason: if has_unknown_date {
-                                "날짜를 확정하지 못한 기록이 있습니다.".to_string()
+                                describe_unknown_scan_reason(&file_path, forced_kind.as_deref(), &file_items)
                             } else {
                                 "Recognized".to_string()
                             },
@@ -342,9 +342,9 @@ fn scan_files_sync(
                         "recognized".to_string()
                     },
                     reason: if file_items.is_empty() {
-                        "No supported record was found in this file.".to_string()
+                        describe_empty_scan_reason(&path, forced_kind.as_deref())
                     } else if has_unknown_date {
-                        "A record exists, but LifeLine could not decide its date.".to_string()
+                        describe_unknown_scan_reason(&path, forced_kind.as_deref(), &file_items)
                     } else {
                         "Recognized".to_string()
                     },
@@ -433,7 +433,7 @@ fn scan_directory_sync(
                         "recognized".to_string()
                     },
                     reason: if has_unknown_date {
-                        "날짜를 확정하지 못한 기록이 있습니다.".to_string()
+                        describe_unknown_scan_reason(path, None, &file_items)
                     } else {
                         "인식 완료".to_string()
                     },
@@ -1044,6 +1044,74 @@ fn forced_kind_extensions(kind: &str) -> &'static [&'static str] {
         "text" => &["txt"],
         "other" | "unknown" => &["txt", "pdf", "json", "html", "htm", "csv"],
         _ => &[],
+    }
+}
+
+fn describe_empty_scan_reason(path: &Path, forced_kind: Option<&str>) -> String {
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let target_kind = forced_kind.unwrap_or("");
+
+    if matches!(extension.as_str(), "html" | "htm") || target_kind == "chat" {
+        return "지원하지 않는 HTML이거나 날짜가 포함된 채팅 구조를 찾지 못했습니다.".to_string();
+    }
+
+    if matches!(extension.as_str(), "txt" | "json" | "pdf") || target_kind == "diary" {
+        return "날짜 없음: 일기/문서에서 날짜 기준을 찾지 못했습니다.".to_string();
+    }
+
+    if matches!(target_kind, "photo" | "video" | "music")
+        || matches!(
+            extension.as_str(),
+            "jpg" | "jpeg" | "png" | "webp" | "gif" | "heic" | "mp4" | "mov" | "avi"
+                | "mkv" | "webm" | "mp3" | "wav" | "flac" | "m4a" | "aac" | "ogg"
+        )
+    {
+        return "날짜 없음: 파일명이나 메타데이터에서 날짜를 찾지 못했습니다.".to_string();
+    }
+
+    "지원하지 않는 파일 형식이거나 파싱할 수 있는 기록을 찾지 못했습니다.".to_string()
+}
+
+fn describe_unknown_scan_reason(
+    path: &Path,
+    forced_kind: Option<&str>,
+    file_items: &[ArchiveItem],
+) -> String {
+    if file_items.is_empty() {
+        return describe_empty_scan_reason(path, forced_kind);
+    }
+
+    let representative_kind = file_items
+        .iter()
+        .find(|item| item.date == "unknown")
+        .map(|item| item.kind.as_str())
+        .or(forced_kind)
+        .unwrap_or("unknown");
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    match representative_kind {
+        "chat" => {
+            if matches!(extension.as_str(), "html" | "htm") {
+                "지원하지 않는 HTML이거나 채팅 날짜 구조를 찾지 못했습니다.".to_string()
+            } else {
+                "날짜 없음: 채팅 기록에서 날짜를 찾지 못했습니다.".to_string()
+            }
+        }
+        "diary" => "날짜 없음: 일기에서 날짜 구분을 찾지 못했습니다.".to_string(),
+        "calendar" => "파싱 실패: 일정 날짜를 읽지 못했습니다.".to_string(),
+        "location" => "파싱 실패: 위치 기록 날짜를 읽지 못했습니다.".to_string(),
+        "photo" | "video" | "music" | "text" | "other" | "unknown" => {
+            "날짜 없음: 파일명이나 메타데이터에서 날짜를 찾지 못했습니다.".to_string()
+        }
+        _ => "파싱 실패: 기록 날짜를 확정하지 못했습니다.".to_string(),
     }
 }
 

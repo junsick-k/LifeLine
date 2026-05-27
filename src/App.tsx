@@ -103,6 +103,16 @@ type DayLocationMapData = {
   warnings: string[];
 };
 
+type MapPhotoCluster = {
+  latitude: number;
+  longitude: number;
+  photos: MapPhotoPoint[];
+};
+
+const MAP_PHOTO_CLUSTER_PRECISION = 4;
+const MAP_PHOTO_MARKER_LIMIT = 160;
+const MAP_PHOTO_PREVIEW_LIMIT = 16;
+
 type DayOverviewSection = "map" | "flow" | "events" | "diary" | "records" | "media";
 type DayOverviewChip = {
   id: string;
@@ -148,6 +158,7 @@ type AppSettings = {
   lifeMapMilestonesEnabled: boolean;
   lifeMapRangeEnabled: boolean;
   lifeMapRangeTargetAge: number;
+  freshnessHintMutedIds: string[];
   keyboardShortcuts: KeyboardShortcuts;
   diaryPatterns: string[];
 };
@@ -217,6 +228,15 @@ type DirectImportRecord = {
   errorCount: number;
 };
 
+type DirectImportFileReport = {
+  path: string;
+  status: "pending" | "added" | "skipped" | "failed" | "unknown";
+  addedCount: number;
+  skippedCount: number;
+  errorCount: number;
+  message?: string;
+};
+
 type DirectImportProgress = {
   title: string;
   total: number;
@@ -226,6 +246,7 @@ type DirectImportProgress = {
   skippedCount: number;
   errorCount: number;
   isComplete: boolean;
+  fileReports?: DirectImportFileReport[];
 };
 
 type ImportFreshnessItem = {
@@ -424,6 +445,13 @@ type FilterDetailTargetOption = {
   count: number;
 };
 
+type ActiveConditionChip = {
+  id: string;
+  label: string;
+  type: "kind" | "target" | "date" | "filter-search" | "quick-search";
+  targetKey?: string;
+};
+
 type LifeProfile = {
   name: string;
   birthDate: string;
@@ -576,6 +604,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   lifeMapMilestonesEnabled: true,
   lifeMapRangeEnabled: false,
   lifeMapRangeTargetAge: 100,
+  freshnessHintMutedIds: [],
   keyboardShortcuts: {
     timelinePrev: "ArrowLeft",
     timelineNext: "ArrowRight",
@@ -1347,6 +1376,10 @@ function App() {
   const isQuickSearchActive = quickSearchQuery.trim().length >= 2;
   const shouldShowQuickSearch = mode === "year" && timelineView === "line";
   const activeFilterCount = getActiveFilterCount(filter);
+  const activeConditionChips = useMemo(
+    () => buildActiveConditionChips(filter, filterDetailTargets, quickSearchQuery),
+    [filter, filterDetailTargets, quickSearchQuery]
+  );
   const isExpandedYearTimeline = mode === "year" && timelineView === "line" && points.length > 14;
   const timelineTravelPageCount = isExpandedYearTimeline ? Math.max(2, Math.ceil(points.length / TIMELINE_TRAVEL_POINTS_PER_PAGE)) : 1;
   const maxTimelineTravelPage = timelineTravelPageCount - 1;
@@ -2137,6 +2170,50 @@ function App() {
     setIsStatsOpen(false);
   }
 
+  function removeActiveConditionChip(chip: ActiveConditionChip) {
+    if (chip.type === "quick-search") {
+      setQuickSearchQuery("");
+      setQuickSearchHits([]);
+      setQuickSearchEventHits([]);
+      setIsQuickSearchLoading(false);
+      return;
+    }
+
+    if (chip.type === "kind") {
+      updateArchiveFilter({ ...filter, kind: "all", detailTarget: "", detailTargets: [] });
+      return;
+    }
+
+    if (chip.type === "target") {
+      updateArchiveFilter({
+        ...filter,
+        detailTarget: filter.detailTarget === chip.targetKey ? "" : filter.detailTarget,
+        detailTargets: filter.detailTargets.filter((target) => target !== chip.targetKey)
+      });
+      return;
+    }
+
+    if (chip.type === "date") {
+      updateArchiveFilter({
+        ...filter,
+        dateMode: "all",
+        year: "",
+        month: "",
+        startDate: "",
+        endDate: ""
+      });
+      return;
+    }
+
+    if (chip.type === "filter-search") {
+      updateArchiveFilter({ ...filter, searchQuery: "", searchItemPaths: [] });
+      setSearchQuery("");
+      setSearchHits([]);
+      setSearchError(null);
+      setIsSearchLoading(false);
+    }
+  }
+
   function switchLifeViewMode(nextMode: LifeViewMode) {
     setLifeViewMode(nextMode);
     setTransitionDirection(nextMode === "map" ? "backward" : "forward");
@@ -2509,7 +2586,8 @@ function App() {
       addedCount: 0,
       skippedCount: 0,
       errorCount: 0,
-      isComplete: false
+      isComplete: false,
+      fileReports: createPendingImportFileReports([selected])
     });
 
     try {
@@ -2525,7 +2603,15 @@ function App() {
           addedCount: 0,
           skippedCount: 0,
           errorCount: 0,
-          isComplete: true
+          isComplete: true,
+          fileReports: [{
+            path: selected,
+            status: "skipped",
+            addedCount: 0,
+            skippedCount: 0,
+            errorCount: 0,
+            message: "가져올 수 있는 일정이 없습니다."
+          }]
         });
         setStatus("가져올 수 있는 일정이 없습니다.");
         window.setTimeout(() => setDirectImportProgress(null), 2600);
@@ -2561,7 +2647,15 @@ function App() {
         addedCount,
         skippedCount: Math.max(0, calendarItems.length - addedCount),
         errorCount: 0,
-        isComplete: true
+        isComplete: true,
+        fileReports: [{
+          path: selected,
+          status: addedCount > 0 ? "added" : "skipped",
+          addedCount,
+          skippedCount: Math.max(0, calendarItems.length - addedCount),
+          errorCount: 0,
+          message: addedCount > 0 ? "캘린더 일정이 추가되었습니다." : "이미 가져온 캘린더 일정입니다."
+        }]
       });
       setStatus(
         addedCount === 0
@@ -2578,7 +2672,15 @@ function App() {
         addedCount: 0,
         skippedCount: 0,
         errorCount: 1,
-        isComplete: true
+        isComplete: true,
+        fileReports: [{
+          path: selected,
+          status: "failed",
+          addedCount: 0,
+          skippedCount: 0,
+          errorCount: 1,
+          message: error instanceof Error ? error.message : String(error)
+        }]
       });
       setStatus(error instanceof Error ? error.message : String(error));
       window.setTimeout(() => setDirectImportProgress(null), 3200);
@@ -2605,11 +2707,13 @@ function App() {
       addedCount: 0,
       skippedCount: 0,
       errorCount: 0,
-      isComplete: false
+      isComplete: false,
+      fileReports: createPendingImportFileReports(paths)
     });
 
     try {
-      const previousPaths = new Set(items.map((item) => item.path));
+      const previousItems = items;
+      const previousPaths = new Set(previousItems.map((item) => item.path));
       const result = await invoke<ScanResult>("scan_files", {
         paths,
         diaryPatterns: settings.diaryPatterns,
@@ -2622,6 +2726,7 @@ function App() {
       const skippedCount = Math.max(0, scannedItems.length - addedCount);
       const errorCount = result.log.filter((entry) => entry.status === "failed").length;
       const importedItems = nextItems.filter((item) => !previousPaths.has(item.path) && scannedItems.some((scannedItem) => scannedItem.path === item.path));
+      const fileReports = buildDirectImportFileReports(paths, previousItems, scannedItems, result.log, mode);
 
       setItems(nextItems);
       setScanLog((currentLog) => [...result.log, ...currentLog].slice(0, 500));
@@ -2664,7 +2769,8 @@ function App() {
         addedCount,
         skippedCount,
         errorCount,
-        isComplete: true
+        isComplete: true,
+        fileReports
       });
 
       showTemporaryStatus(
@@ -2682,7 +2788,15 @@ function App() {
         addedCount: 0,
         skippedCount: 0,
         errorCount: 1,
-        isComplete: true
+        isComplete: true,
+        fileReports: paths.map((path) => ({
+          path,
+          status: "failed",
+          addedCount: 0,
+          skippedCount: 0,
+          errorCount: 1,
+          message: error instanceof Error ? error.message : String(error)
+        }))
       });
       setStatus(error instanceof Error ? error.message : String(error));
       window.setTimeout(() => setDirectImportProgress(null), 3200);
@@ -2996,6 +3110,18 @@ function App() {
               </div>
             ) : null}
 
+            {activeConditionChips.length > 0 ? (
+              <div className="active-condition-chips" aria-label="현재 적용 중인 필터와 검색">
+                <span>적용 중</span>
+                {activeConditionChips.map((chip) => (
+                  <button type="button" key={chip.id} onClick={() => removeActiveConditionChip(chip)}>
+                    {chip.label}
+                    <b aria-hidden="true">×</b>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
             {isExpandedYearTimeline && lifeViewMode === "travel" ? (
               <div className="timeline-travel-controls" aria-label="시간선 이동">
                 <button type="button" onClick={() => moveTimelineTravelPage(-1)} disabled={timelineTravelPage === 0}>
@@ -3155,8 +3281,44 @@ function EdgeFlowHints({ left, right }: { left: boolean; right: boolean }) {
 
   return (
     <div className="edge-flow-hints" data-left={left ? "true" : "false"} data-right={right ? "true" : "false"} aria-hidden="true">
-      {left ? <span className="edge-flow edge-flow-left" /> : null}
-      {right ? <span className="edge-flow edge-flow-right" /> : null}
+      {left ? (
+        <span className="edge-flow edge-flow-left">
+          <i />
+          <i />
+          <i />
+          <i />
+          <i />
+          <i />
+          <i />
+          <i />
+          <i />
+          <i />
+          <i />
+          <i />
+          <i />
+          <i />
+          <i />
+        </span>
+      ) : null}
+      {right ? (
+        <span className="edge-flow edge-flow-right">
+          <i />
+          <i />
+          <i />
+          <i />
+          <i />
+          <i />
+          <i />
+          <i />
+          <i />
+          <i />
+          <i />
+          <i />
+          <i />
+          <i />
+          <i />
+        </span>
+      ) : null}
     </div>
   );
 }
@@ -4764,7 +4926,7 @@ function SettingsPanel({
             </div>
           </details>
 
-          <details className="settings-accordion-section">
+          <details className="settings-accordion-section" open>
             <summary><span>기본 설정</span><small>인트로, 사운드, 움직임, 일기 패턴</small></summary>
             <div className="settings-accordion-body">
           <section className="tool-card">
@@ -5023,7 +5185,7 @@ function SettingsPanel({
             </div>
           </details>
 
-          <details className="settings-accordion-section">
+          <details className="settings-accordion-section" open>
             <summary><span>지원 형식 / 파일 직접 추가</span><small>형식별 파일 추가와 최신화 상태</small></summary>
             <div className="settings-accordion-body">
           <section className="tool-card tool-card-wide">
@@ -5035,7 +5197,11 @@ function SettingsPanel({
                   <b>네이버 캘린더</b>
                   <small>.ics 일정 백업 파일을 날짜별 일정 기록으로 추가합니다.</small>
                   <span>ICS</span>
-                  <FormatFreshnessInfo entry={importFreshness.find((entry) => entry.id === "calendar") ?? null} />
+                  <FormatFreshnessInfo
+                    entry={importFreshness.find((entry) => entry.id === "calendar") ?? null}
+                    mutedIds={settings.freshnessHintMutedIds}
+                    onToggleHint={(id) => toggleFreshnessHint(settings, onSettingsChange, id)}
+                  />
                 </div>
                 <div className="supported-format-actions">
                   <button type="button" onClick={onImportCalendarIcs}>파일 추가</button>
@@ -5047,7 +5213,11 @@ function SettingsPanel({
                   <b>파일 직접 추가</b>
                   <small>지원 형식 화면에서 직접 추가한 파일들의 최신화 상태입니다.</small>
                   <span>DIRECT</span>
-                  <FormatFreshnessInfo entry={directImportFreshness} />
+                  <FormatFreshnessInfo
+                    entry={directImportFreshness}
+                    mutedIds={settings.freshnessHintMutedIds}
+                    onToggleHint={(id) => toggleFreshnessHint(settings, onSettingsChange, id)}
+                  />
                 </div>
               </article>
               {SUPPORTED_FILE_FORMATS.map((format) => {
@@ -5059,7 +5229,11 @@ function SettingsPanel({
                       <b>{format.title}</b>
                       <small>{format.description}</small>
                       <span>{format.extensions.map((extension) => extension.toUpperCase()).join(" · ")}</span>
-                      <FormatFreshnessInfo entry={freshness} />
+                      <FormatFreshnessInfo
+                        entry={freshness}
+                        mutedIds={settings.freshnessHintMutedIds}
+                        onToggleHint={(id) => toggleFreshnessHint(settings, onSettingsChange, id)}
+                      />
                     </div>
                     <div className="supported-format-actions">
                       <button type="button" onClick={() => onImportSupportedFiles(format)}>파일 추가</button>
@@ -5202,7 +5376,15 @@ function ImportGuideModal({ guide, onClose }: { guide: ImportGuide; onClose: () 
   );
 }
 
-function FormatFreshnessInfo({ entry }: { entry: ImportFreshnessItem | null }) {
+function FormatFreshnessInfo({
+  entry,
+  mutedIds = [],
+  onToggleHint
+}: {
+  entry: ImportFreshnessItem | null;
+  mutedIds?: string[];
+  onToggleHint?: (id: string) => void;
+}) {
   if (!entry) {
     return <em className="format-freshness-summary">최신화 정보 없음</em>;
   }
@@ -5213,13 +5395,21 @@ function FormatFreshnessInfo({ entry }: { entry: ImportFreshnessItem | null }) {
 
   const range = entry.oldest && entry.latest ? `${entry.oldest} ~ ${entry.latest}` : "날짜 미확인";
   const importLabel = entry.lastImportedAt ? formatDateTime(entry.lastImportedAt) : "-";
+  const isHintMuted = mutedIds.includes(entry.id);
+  const nextGuide = !isHintMuted ? getNextFreshnessGuide(entry) : "";
 
   return (
     <em className="format-freshness-summary">
       <span>최근 추가한 날짜: {importLabel}</span>
       <span>기록: {range}</span>
       <b>총 {entry.count.toLocaleString()}개</b>
+      {nextGuide ? <small className="freshness-next-guide">{nextGuide}</small> : null}
       {entry.unknownCount > 0 ? <small>미확인 {entry.unknownCount.toLocaleString()}개 포함</small> : null}
+      {onToggleHint ? (
+        <button type="button" onClick={() => onToggleHint(entry.id)}>
+          최신화 안내 {isHintMuted ? "켜기" : "끄기"}
+        </button>
+      ) : null}
     </em>
   );
 }
@@ -5245,6 +5435,36 @@ function FormatFreshnessSummary({ entry }: { entry: ImportFreshnessItem | null }
       </small>
     </em>
   );
+}
+
+function getNextFreshnessGuide(entry: ImportFreshnessItem) {
+  if (!entry.latest || entry.latest === "unknown") return "";
+
+  const nextDate = getNextDateText(entry.latest);
+  if (!nextDate) return "";
+
+  return `${entry.label}은 ${nextDate} 이후 파일을 추가하면 됩니다.`;
+}
+
+function getNextDateText(date: string) {
+  const parsedDate = new Date(`${date}T00:00:00`);
+  if (Number.isNaN(parsedDate.getTime())) return "";
+  parsedDate.setDate(parsedDate.getDate() + 1);
+  return toDateInputValue(parsedDate);
+}
+
+function toggleFreshnessHint(
+  settings: AppSettings,
+  onSettingsChange: (settings: Partial<AppSettings>) => void,
+  id: string
+) {
+  const currentIds = new Set(settings.freshnessHintMutedIds);
+  if (currentIds.has(id)) {
+    currentIds.delete(id);
+  } else {
+    currentIds.add(id);
+  }
+  onSettingsChange({ freshnessHintMutedIds: [...currentIds] });
 }
 
 function BookmarkCategorySelect({
@@ -5519,84 +5739,6 @@ function buildDayRecordNavCards(displayItems: ArchiveItem[]): DayRecordNavCard[]
   return cards.sort((left, right) => left.priority - right.priority);
 }
 
-function buildDayFlowEntries(
-  displayItems: ArchiveItem[],
-  allDayItems: ArchiveItem[],
-  events: LifeEvent[]
-): Array<{ id: string; timeLabel: string; sortMinute: number | null; title: string; meta: string }> {
-  const entries: Array<{ id: string; timeLabel: string; sortMinute: number | null; title: string; meta: string }> = [];
-
-  if (allDayItems.some((item) => item.kind === "location")) {
-    entries.push({
-      id: "location-flow",
-      timeLabel: "이동",
-      sortMinute: -2,
-      title: "이동 기록",
-      meta: "지도에서 그날의 동선을 확인할 수 있습니다."
-    });
-  }
-
-  events.forEach((event) => {
-    entries.push({
-      id: `event-${event.id}`,
-      timeLabel: "중요",
-      sortMinute: -1,
-      title: event.title,
-      meta: event.description || "중요한 순간으로 표시된 기록입니다."
-    });
-  });
-
-  displayItems.forEach((item) => {
-    const time = getArchiveItemTimeLabel(item);
-    entries.push({
-      id: item.path,
-      timeLabel: time?.label ?? "시간 미상",
-      sortMinute: time?.minute ?? null,
-      title: getRecordTitle(item),
-      meta: getDayFlowMeta(item)
-    });
-  });
-
-  return entries.sort((left, right) => {
-    if (left.sortMinute === null && right.sortMinute === null) return left.title.localeCompare(right.title);
-    if (left.sortMinute === null) return 1;
-    if (right.sortMinute === null) return -1;
-    return left.sortMinute - right.sortMinute;
-  });
-}
-
-function getArchiveItemTimeLabel(item: ArchiveItem) {
-  const readable = extractReadableDateTime(`${item.name} ${item.source_path}`);
-  if (readable?.startsWith(item.date) && readable.length >= 16) {
-    const timeLabel = readable.slice(11, 16);
-    const [hour, minute] = timeLabel.split(":").map(Number);
-    if (Number.isFinite(hour) && Number.isFinite(minute)) return { label: timeLabel, minute: hour * 60 + minute };
-  }
-
-  const modifiedDate = new Date(item.modified_ms);
-  if (!Number.isNaN(modifiedDate.getTime()) && toDateInputValue(modifiedDate) === item.date) {
-    const hour = modifiedDate.getHours();
-    const minute = modifiedDate.getMinutes();
-    return {
-      label: `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`,
-      minute: hour * 60 + minute
-    };
-  }
-
-  return null;
-}
-
-function getDayFlowMeta(item: ArchiveItem) {
-  if (item.kind === "chat") return isKakaoTalkRecord(item) ? "카카오톡 대화" : "디스코드 대화";
-  if (item.kind === "photo") return "사진";
-  if (item.kind === "video") return "영상";
-  if (item.kind === "diary") return "일기";
-  if (item.kind === "calendar") return "캘린더 일정";
-  if (item.kind === "music") return "음악";
-  if (item.kind === "text") return "문서";
-  return KIND_LABEL[item.kind];
-}
-
 function DayDetail({
   point,
   allItems,
@@ -5635,6 +5777,7 @@ function DayDetail({
   const [eventDescription, setEventDescription] = useState("");
   const [eventCategoryId, setEventCategoryId] = useState(DEFAULT_BOOKMARK_CATEGORY_ID);
   const [activeDetailCard, setActiveDetailCard] = useState<DayOverviewChip | null>(null);
+  const [dayDetailQuery, setDayDetailQuery] = useState("");
   const [isSelectionMode, setIsSelectionMode] = useState(false);
   const [selectedSourcePaths, setSelectedSourcePaths] = useState<string[]>([]);
   const [lastSelectedSourcePath, setLastSelectedSourcePath] = useState<string | null>(null);
@@ -5659,7 +5802,6 @@ function DayDetail({
   const [inlineDiaryEntries, setInlineDiaryEntries] = useState<InlineDiaryEntry[]>([]);
   const [highlightedSection, setHighlightedSection] = useState<DayOverviewSection | null>(null);
   const mapSectionRef = useRef<HTMLDivElement>(null);
-  const flowSectionRef = useRef<HTMLElement>(null);
   const eventsSectionRef = useRef<HTMLElement>(null);
   const diarySectionRef = useRef<HTMLDivElement>(null);
   const recordsSectionRef = useRef<HTMLDivElement>(null);
@@ -5674,6 +5816,22 @@ function DayDetail({
 
     return kindFilteredItems;
   }, [activeDetailCard?.id, activeKind, displayItems]);
+  const normalizedDayDetailQuery = dayDetailQuery.trim().toLocaleLowerCase();
+  const dayDetailSearchHits = useMemo(
+    () => (normalizedDayDetailQuery.length >= 2 ? searchIndexedArchiveItems(dayDetailQuery, filteredItems) : []),
+    [dayDetailQuery, filteredItems, normalizedDayDetailQuery.length]
+  );
+  const dayDetailSearchPathSet = useMemo(
+    () => new Set(dayDetailSearchHits.flatMap((hit) => [hit.item_path, hit.source_path])),
+    [dayDetailSearchHits]
+  );
+  const searchedFilteredItems = useMemo(
+    () =>
+      normalizedDayDetailQuery.length >= 2
+        ? filteredItems.filter((item) => dayDetailSearchPathSet.has(item.path) || dayDetailSearchPathSet.has(item.source_path))
+        : filteredItems,
+    [dayDetailSearchPathSet, filteredItems, normalizedDayDetailQuery.length]
+  );
 
   const diaryItems = useMemo(
     () => displayItems.filter((item) => item.kind === "diary"),
@@ -5693,13 +5851,13 @@ function DayDetail({
   );
 
   const galleryDocumentItems = useMemo(
-    () => filteredItems.filter((item) => item.kind !== "photo" && item.kind !== "video" && item.kind !== "diary"),
-    [filteredItems]
+    () => searchedFilteredItems.filter((item) => item.kind !== "photo" && item.kind !== "video" && item.kind !== "diary"),
+    [searchedFilteredItems]
   );
 
   const galleryMediaItems = useMemo(
-    () => filteredItems.filter((item) => item.kind === "photo" || item.kind === "video"),
-    [filteredItems]
+    () => searchedFilteredItems.filter((item) => item.kind === "photo" || item.kind === "video"),
+    [searchedFilteredItems]
   );
   const canOpenLocationMap = useMemo(
     () =>
@@ -5713,12 +5871,28 @@ function DayDetail({
     [displayItems, events, hasLocationRecordForDate, point.items]
   );
   const dayRecordNavCards = useMemo(() => buildDayRecordNavCards(displayItems), [displayItems]);
-  const dayFlowEntries: Array<{ id: string; timeLabel: string; title: string; meta: string }> = [];
+  const visibleEvents = useMemo(
+    () =>
+      normalizedDayDetailQuery.length >= 2
+        ? events.filter((event) => `${event.title} ${event.description ?? ""} ${event.date}`.toLocaleLowerCase().includes(normalizedDayDetailQuery))
+        : events,
+    [events, normalizedDayDetailQuery]
+  );
   const overviewMediaItems = useMemo(
     () => displayItems.filter((item) => item.kind === "photo" || item.kind === "video").slice(0, 8),
     [displayItems]
   );
-  const shouldShowEmptyList = filteredItems.length === 0 && !(activeKind === "all" && hasLocationRecordForDate);
+  const visibleInlineDiaryEntries = useMemo(
+    () =>
+      normalizedDayDetailQuery.length >= 2
+        ? inlineDiaryEntries.filter((entry) => {
+            const indexedText = getIndexedSearchFields(entry.item).map((field) => field.value).join(" ");
+            return `${indexedText} ${entry.content ?? ""}`.toLocaleLowerCase().includes(normalizedDayDetailQuery);
+          })
+        : inlineDiaryEntries,
+    [inlineDiaryEntries, normalizedDayDetailQuery]
+  );
+  const shouldShowEmptyList = searchedFilteredItems.length === 0 && !(activeKind === "all" && hasLocationRecordForDate);
   const isDiaryDetailOpen = activeDetailCard?.section === "diary";
   const isEventsDetailOpen = activeDetailCard?.section === "events";
   const isRecordsDetailOpen = activeDetailCard?.section === "records";
@@ -5739,7 +5913,7 @@ function DayDetail({
     () => getUniqueSourceItems(displayItems.filter((item) => selectedSourcePaths.includes(item.source_path))),
     [displayItems, selectedSourcePaths]
   );
-  const filteredSelectionItems = useMemo(() => getUniqueSourceItems(filteredItems), [filteredItems]);
+  const filteredSelectionItems = useMemo(() => getUniqueSourceItems(searchedFilteredItems), [searchedFilteredItems]);
 
   useEffect(() => {
     const availableSourcePaths = new Set(displayItems.map((item) => item.source_path));
@@ -5806,6 +5980,7 @@ function DayDetail({
       return;
     }
 
+    setDayDetailQuery("");
     setActiveDetailCard((currentCard) => (currentCard?.id === chip.id ? null : chip));
     if (chip.kind) setActiveKind(chip.kind);
 
@@ -6085,12 +6260,14 @@ function DayDetail({
           <button
             type="button"
             className="day-feature-card"
+            data-state={canOpenLocationMap ? "available" : "empty"}
             disabled={!canOpenLocationMap}
             onClick={() => scrollToDaySection({ id: "map-card", label: "지도", countLabel: "", section: "map" })}
+            title={canOpenLocationMap ? "이 날의 이동 지도 보기" : "이 날에는 위치 기록이나 GPS 사진이 없습니다."}
           >
             <span>지도</span>
-            <strong>{canOpenLocationMap ? "이동 흔적 보기" : "표시할 위치 없음"}</strong>
-            <small>동선과 GPS 사진을 한곳에서 봅니다.</small>
+            <strong>{canOpenLocationMap ? "이동 흔적 보기" : "위치 기록 없음"}</strong>
+            <small>{canOpenLocationMap ? "동선과 GPS 사진을 한곳에서 봅니다." : "Google Timeline 또는 GPS 사진이 있는 날에 열립니다."}</small>
           </button>
         </div>
         {dayOverview.chips.length > 0 ? (
@@ -6107,22 +6284,14 @@ function DayDetail({
           <button
             type="button"
             className="day-feature-card"
+            data-state={canOpenLocationMap ? "available" : "empty"}
             disabled={!canOpenLocationMap}
             onClick={() => scrollToDaySection({ id: "map-card", label: "지도", countLabel: "", section: "map" })}
+            title={canOpenLocationMap ? "이 날의 이동 지도 보기" : "이 날에는 위치 기록이나 GPS 사진이 없습니다."}
           >
             <span>지도</span>
-            <strong>{canOpenLocationMap ? "이동 흔적 보기" : "표시할 위치 없음"}</strong>
-            <small>동선과 GPS 사진을 한곳에서 봅니다.</small>
-          </button>
-          <button
-            type="button"
-            className="day-feature-card"
-            disabled={dayFlowEntries.length === 0}
-            onClick={() => scrollToDaySection({ id: "flow-card", label: "하루 흐름", countLabel: "", section: "flow" })}
-          >
-            <span>하루 흐름</span>
-            <strong>시간순으로 보기</strong>
-            <small>{dayFlowEntries.length > 0 ? `${dayFlowEntries.length.toLocaleString()}개의 흔적` : "흐름을 만들 기록이 없습니다."}</small>
+            <strong>{canOpenLocationMap ? "이동 흔적 보기" : "위치 기록 없음"}</strong>
+            <small>{canOpenLocationMap ? "동선과 GPS 사진을 한곳에서 봅니다." : "Google Timeline 또는 GPS 사진이 있는 날에 열립니다."}</small>
           </button>
         </div>
         {dayRecordNavCards.length > 0 || events.length > 0 ? (
@@ -6176,39 +6345,28 @@ function DayDetail({
       {activeDetailCard && !isEventFormOpen ? (
         <div className="day-selected-detail-head">
           <div>
-            <span>선택한 기록</span>
+            <span>열어둔 기록</span>
             <strong>{activeDetailCard.label}</strong>
             <small>{activeDetailCard.countLabel}</small>
           </div>
-          <button type="button" onClick={() => setActiveDetailCard(null)}>
+          <label className="day-detail-search">
+            <span>이 날짜에서 검색</span>
+            <input
+              value={dayDetailQuery}
+              onChange={(event) => setDayDetailQuery(event.target.value)}
+              placeholder="현재 기록 안에서 찾기"
+            />
+          </label>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveDetailCard(null);
+              setDayDetailQuery("");
+            }}
+          >
             닫기
           </button>
         </div>
-      ) : null}
-
-      {dayFlowEntries.length > 0 ? (
-        <section
-          className="day-flow-section"
-          ref={flowSectionRef}
-          data-highlighted={highlightedSection === "flow" ? "true" : "false"}
-        >
-          <div className="day-flow-head">
-            <span>DAY FLOW</span>
-            <strong>하루 흐름</strong>
-            <p>시간이 보이는 기록을 먼저 이어보고, 시간 미상 기록은 아래쪽에 모았습니다.</p>
-          </div>
-          <div className="day-flow-list">
-            {dayFlowEntries.slice(0, 12).map((entry) => (
-              <article className="day-flow-item" key={entry.id}>
-                <time>{entry.timeLabel}</time>
-                <div>
-                  <strong>{entry.title}</strong>
-                  <small>{entry.meta}</small>
-                </div>
-              </article>
-            ))}
-          </div>
-        </section>
       ) : null}
 
       {false && canOpenLocationMap ? (
@@ -6237,9 +6395,9 @@ function DayDetail({
             <strong>중요한 순간</strong>
             <p>이 날을 북마크하면 월/일 시간선에 조용한 가지처럼 표시됩니다.</p>
           </div>
-          {events.length > 0 ? (
+          {visibleEvents.length > 0 ? (
             <div className="life-event-list">
-              {events.map((event) => (
+              {visibleEvents.map((event) => (
                 <LifeEventListItem
                   event={event}
                   category={getBookmarkCategory(event, eventCategories)}
@@ -6250,7 +6408,7 @@ function DayDetail({
                 />
               ))}
             </div>
-          ) : null}
+          ) : <p className="day-detail-empty-result">이 날짜에서 찾은 중요한 순간이 없습니다.</p>}
         </section>
       ) : null}
 
@@ -6301,7 +6459,7 @@ function DayDetail({
       {isDiaryDetailOpen && (activeKind === "all" || activeKind === "diary") && inlineDiaryEntries.length > 0 ? (
         <div ref={diarySectionRef} data-highlighted={highlightedSection === "diary" ? "true" : "false"}>
           <DayDiarySection
-            entries={inlineDiaryEntries}
+            entries={visibleInlineDiaryEntries}
             selectedSourcePaths={selectedSourcePaths}
             onToggleSelect={toggleSelectedItem}
             onRequestDelete={(item) => onRequestDelete([item])}
@@ -7116,6 +7274,9 @@ function AnalysisMeter({ progress }: { progress: AnalysisProgress }) {
 function DirectImportMeter({ progress }: { progress: DirectImportProgress }) {
   const percent = progress.total > 0 ? Math.round((progress.processed / progress.total) * 100) : 4;
   const filename = progress.currentPath.split(/[\\/]/).pop();
+  const reports = progress.fileReports ?? [];
+  const visibleReports = reports.slice(0, 8);
+  const hiddenReportCount = Math.max(0, reports.length - visibleReports.length);
 
   return (
     <div className="progress-meter direct-import-meter" aria-label="파일 직접 추가 상태">
@@ -7130,8 +7291,35 @@ function DirectImportMeter({ progress }: { progress: DirectImportProgress }) {
         {filename ? `${filename} · ` : ""}
         새 기록 {progress.addedCount.toLocaleString()}개 · 중복 제외 {progress.skippedCount.toLocaleString()}개 · 오류 {progress.errorCount.toLocaleString()}개
       </small>
+      {visibleReports.length > 0 ? (
+        <div className="direct-import-report-list" aria-label="파일별 가져오기 결과">
+          {visibleReports.map((report) => (
+            <article key={report.path} data-status={report.status}>
+              <b>{getPathFileName(report.path)}</b>
+              <span>{getDirectImportReportStatusLabel(report)}</span>
+              {report.message ? <small>{report.message}</small> : null}
+            </article>
+          ))}
+          {hiddenReportCount > 0 ? <p>외 {hiddenReportCount.toLocaleString()}개 파일 결과가 있습니다.</p> : null}
+        </div>
+      ) : null}
     </div>
   );
+}
+
+function getDirectImportReportStatusLabel(report: DirectImportFileReport) {
+  if (report.status === "pending") return "대기 중";
+  if (report.status === "failed") return `실패 ${report.errorCount.toLocaleString()}개`;
+  if (report.status === "unknown") return report.addedCount > 0 ? `미확인 ${report.addedCount.toLocaleString()}개` : "미확인";
+  if (report.status === "added") {
+    const skipped = report.skippedCount > 0 ? ` · 중복 ${report.skippedCount.toLocaleString()}개` : "";
+    return `추가 ${report.addedCount.toLocaleString()}개${skipped}`;
+  }
+  return report.skippedCount > 0 ? `중복 제외 ${report.skippedCount.toLocaleString()}개` : "추가 없음";
+}
+
+function getPathFileName(path: string) {
+  return path.split(/[\\/]/).filter(Boolean).pop() || path || "알 수 없는 파일";
 }
 
 function ScannedFolderList({ folders, onRemove }: { folders: string[]; onRemove: (folder: string) => void }) {
@@ -7278,13 +7466,29 @@ function DayLocationMapModal({
   const tileLayerRef = useRef<TileLayer | null>(null);
   const activeTileStyleRef = useRef<MapTileStyle | null>(null);
   const layerRef = useRef<LayerGroup | null>(null);
+  const photoClusters = useMemo(
+    () => getMapPhotoClusters(data?.photo_points ?? []),
+    [data?.photo_points]
+  );
+  const visiblePhotoClusters = useMemo(
+    () => photoClusters.slice(0, MAP_PHOTO_MARKER_LIMIT),
+    [photoClusters]
+  );
+  const hiddenPhotoCount = useMemo(
+    () => photoClusters.slice(MAP_PHOTO_MARKER_LIMIT).reduce((sum, cluster) => sum + cluster.photos.length, 0),
+    [photoClusters]
+  );
 
   useEffect(() => {
     if (!data || mapView.isLoading || mapView.error) return;
 
     let isAlive = true;
-    data.photo_points.slice(0, 48).forEach((photo) => {
-      if (photoPreviews[photo.source_path]) return;
+    visiblePhotoClusters
+      .filter((cluster) => cluster.photos.length === 1)
+      .slice(0, MAP_PHOTO_PREVIEW_LIMIT)
+      .forEach((cluster) => {
+      const photo = cluster.photos[0];
+      if (!photo || photoPreviews[photo.source_path]) return;
       invoke<string>("get_image_data_url", { path: photo.source_path })
         .then((url) => {
           if (!isAlive) return;
@@ -7298,7 +7502,7 @@ function DayLocationMapModal({
     return () => {
       isAlive = false;
     };
-  }, [data, mapView.error, mapView.isLoading, photoPreviews]);
+  }, [data, mapView.error, mapView.isLoading, photoPreviews, visiblePhotoClusters]);
 
   useEffect(() => {
     if (!data || mapView.isLoading || mapView.error || !mapElementRef.current) return;
@@ -7368,25 +7572,30 @@ function DayLocationMapModal({
     }
 
     if (showPhotos) {
-      data.photo_points.forEach((photo) => {
-        bounds.push([photo.latitude, photo.longitude] as L.LatLngExpression);
-        const preview = photoPreviews[photo.source_path];
-        const marker = L.marker([photo.latitude, photo.longitude], {
+      visiblePhotoClusters.forEach((cluster) => {
+        bounds.push([cluster.latitude, cluster.longitude] as L.LatLngExpression);
+        const firstPhoto = cluster.photos[0];
+        const preview = firstPhoto ? photoPreviews[firstPhoto.source_path] : null;
+        const isCluster = cluster.photos.length > 1;
+        const marker = L.marker([cluster.latitude, cluster.longitude], {
           icon: L.divIcon({
-            className: "lifeline-map-photo-pin",
-            html: preview
-              ? `<img src="${preview}" alt="" />`
-              : `<span>사진</span>`,
-            iconSize: [34, 34],
-            iconAnchor: [17, 17]
+            className: `lifeline-map-photo-pin ${isCluster ? "cluster" : ""}`,
+            html: isCluster
+              ? `<span>${cluster.photos.length}</span>`
+              : preview
+                ? `<img src="${preview}" alt="" />`
+                : `<span>사진</span>`,
+            iconSize: isCluster ? [42, 42] : [34, 34],
+            iconAnchor: isCluster ? [21, 21] : [17, 17]
           })
         });
         marker
           .bindPopup(
             `<div class="map-photo-popup">` +
-              `${preview ? `<img src="${preview}" alt="" />` : ""}` +
-              `<strong>${escapeHtml(photo.file_name)}</strong>` +
-              `${photo.taken_at ? `<small>${escapeHtml(photo.taken_at)}</small>` : ""}` +
+              `${preview && !isCluster ? `<img src="${preview}" alt="" />` : ""}` +
+              `<strong>${isCluster ? `이 위치의 사진 ${cluster.photos.length}장` : escapeHtml(firstPhoto?.file_name ?? "사진")}</strong>` +
+              `${isCluster ? `<small>${cluster.photos.slice(0, 4).map((photo) => escapeHtml(photo.file_name)).join("<br/>")}</small>` : ""}` +
+              `${!isCluster && firstPhoto?.taken_at ? `<small>${escapeHtml(firstPhoto.taken_at)}</small>` : ""}` +
               `</div>`
           )
           .addTo(layer);
@@ -7400,7 +7609,7 @@ function DayLocationMapModal({
     }
 
     window.setTimeout(() => mapRef.current?.invalidateSize(), 80);
-  }, [data, mapView.error, mapView.isLoading, photoPreviews, showPhotos, showPlaces, showRoute, tileStyle]);
+  }, [data, mapView.error, mapView.isLoading, photoPreviews, showPhotos, showPlaces, showRoute, tileStyle, visiblePhotoClusters]);
 
   useEffect(() => {
     return () => {
@@ -7473,6 +7682,15 @@ function DayLocationMapModal({
                 사진 위치
               </label>
             </div>
+            {hiddenPhotoCount > 0 ? (
+              <p className="location-map-performance-note">
+                사진 위치가 많아 지도 성능을 위해 가까운 위치끼리 묶고, 일부 사진 {hiddenPhotoCount.toLocaleString()}장은 요약에서만 표시합니다.
+              </p>
+            ) : data.photo_points.length > MAP_PHOTO_PREVIEW_LIMIT ? (
+              <p className="location-map-performance-note">
+                사진이 많은 날이라 썸네일은 일부만 먼저 불러오고, 나머지는 가벼운 핀으로 표시합니다.
+              </p>
+            ) : null}
 
             {activeTileConfig.isFallback ? (
               <p className="location-map-token-note">
@@ -7500,6 +7718,28 @@ function DayLocationMapModal({
     </div>,
     document.body
   );
+}
+
+function getMapPhotoClusters(photos: MapPhotoPoint[]): MapPhotoCluster[] {
+  const clusters = new Map<string, MapPhotoCluster>();
+
+  photos.forEach((photo) => {
+    const key = `${photo.latitude.toFixed(MAP_PHOTO_CLUSTER_PRECISION)},${photo.longitude.toFixed(MAP_PHOTO_CLUSTER_PRECISION)}`;
+    const existing = clusters.get(key);
+
+    if (existing) {
+      existing.photos.push(photo);
+      return;
+    }
+
+    clusters.set(key, {
+      latitude: photo.latitude,
+      longitude: photo.longitude,
+      photos: [photo]
+    });
+  });
+
+  return [...clusters.values()];
 }
 
 function PhotoDataPreview({
@@ -7701,6 +7941,78 @@ function summarizeActiveFilter(filter: ArchiveFilter, target: FilterDetailTarget
   ].filter(Boolean);
 
   return `${parts.length > 0 ? parts.join(" · ") : "전체 기록"} · 총 ${itemCount.toLocaleString()}개의 기록이 표시됩니다.`;
+}
+
+function buildActiveConditionChips(
+  filter: ArchiveFilter,
+  detailTargetOptions: FilterDetailTargetOption[],
+  quickSearchQuery: string
+): ActiveConditionChip[] {
+  const chips: ActiveConditionChip[] = [];
+
+  if (filter.kind !== "all") {
+    chips.push({
+      id: "kind",
+      label: `종류: ${KIND_LABEL[filter.kind]}`,
+      type: "kind"
+    });
+  }
+
+  const detailTargetKeys = filter.detailTargets.length > 0
+    ? filter.detailTargets
+    : filter.detailTarget
+      ? [filter.detailTarget]
+      : [];
+
+  detailTargetKeys.forEach((targetKey) => {
+    const target = detailTargetOptions.find((option) => option.key === targetKey);
+    if (!target) return;
+
+    chips.push({
+      id: `target-${target.key}`,
+      label: `${target.platform === "kakao" ? "카카오톡" : "디스코드"}: ${target.label}`,
+      type: "target",
+      targetKey: target.key
+    });
+  });
+
+  const dateLabel = getActiveDateFilterLabel(filter);
+  if (dateLabel) {
+    chips.push({
+      id: "date",
+      label: dateLabel,
+      type: "date"
+    });
+  }
+
+  if (filter.searchQuery.trim()) {
+    chips.push({
+      id: "filter-search",
+      label: `필터 검색: ${filter.searchQuery.trim()}`,
+      type: "filter-search"
+    });
+  }
+
+  if (quickSearchQuery.trim().length >= 2) {
+    chips.push({
+      id: "quick-search",
+      label: `기억 검색: ${quickSearchQuery.trim()}`,
+      type: "quick-search"
+    });
+  }
+
+  return chips;
+}
+
+function getActiveDateFilterLabel(filter: ArchiveFilter) {
+  if (filter.dateMode === "this-year") return "날짜: 올해";
+  if (filter.dateMode === "recent-year") return "날짜: 최근 1년";
+  if (filter.dateMode === "year" && filter.year) return `날짜: ${filter.year}년`;
+  if (filter.dateMode === "month" && filter.month) return `날짜: ${filter.month}`;
+  if (filter.dateMode === "custom" && (filter.startDate || filter.endDate)) {
+    return `날짜: ${filter.startDate || "처음"} ~ ${filter.endDate || "현재"}`;
+  }
+  return "";
 }
 
 function getTodayMemories(items: ArchiveItem[]) {
@@ -8320,6 +8632,7 @@ function normalizeAppSettings(settings?: Partial<AppSettings>): AppSettings {
     lifeMapMilestonesEnabled: Boolean(mergedSettings.lifeMapMilestonesEnabled),
     lifeMapRangeEnabled: Boolean(mergedSettings.lifeMapRangeEnabled),
     lifeMapRangeTargetAge: normalizeLifeMapRangeTargetAge(mergedSettings.lifeMapRangeTargetAge),
+    freshnessHintMutedIds: normalizeStringArray(mergedSettings.freshnessHintMutedIds),
     keyboardShortcuts: normalizeKeyboardShortcuts(mergedSettings.keyboardShortcuts),
     diaryPatterns: Array.isArray(diaryPatterns) && diaryPatterns.length > 0
       ? diaryPatterns
@@ -8331,6 +8644,12 @@ function normalizeLifeMapRangeTargetAge(value: unknown) {
   const parsedAge = typeof value === "number" ? value : Number.parseInt(String(value ?? ""), 10);
   if (!Number.isFinite(parsedAge)) return DEFAULT_SETTINGS.lifeMapRangeTargetAge;
   return Math.min(150, Math.max(1, Math.round(parsedAge)));
+}
+
+function normalizeStringArray(value: unknown) {
+  return Array.isArray(value)
+    ? [...new Set(value.filter((item): item is string => typeof item === "string" && item.trim().length > 0))]
+    : [];
 }
 
 function isMotionLevel(value: unknown): value is MotionLevel {
@@ -8951,6 +9270,96 @@ function createDirectImportRecord({
     skippedCount,
     errorCount
   };
+}
+
+function createPendingImportFileReports(paths: string[]): DirectImportFileReport[] {
+  return paths.map((path) => ({
+    path,
+    status: "pending",
+    addedCount: 0,
+    skippedCount: 0,
+    errorCount: 0,
+    message: "처리 대기 중"
+  }));
+}
+
+function buildDirectImportFileReports(
+  sourcePaths: string[],
+  previousItems: ArchiveItem[],
+  scannedItems: ArchiveItem[],
+  scanLog: ScanLogEntry[],
+  mode: "file" | "directory"
+): DirectImportFileReport[] {
+  const previousItemPaths = new Set(previousItems.map((item) => item.path));
+  const previousSourcePaths = new Set(previousItems.map((item) => normalizeArchivePath(item.source_path || item.path)));
+
+  return sourcePaths.map((sourcePath) => {
+    const matchedItems = scannedItems.filter((item) => doesImportedPathCoverItem(sourcePath, item, mode));
+    const matchedLogs = scanLog.filter((entry) => doesScanLogBelongToPath(entry, sourcePath, mode));
+    const addedCount = matchedItems.filter((item) => !previousItemPaths.has(item.path)).length;
+    const skippedCount = matchedItems.filter((item) => previousItemPaths.has(item.path)).length;
+    const errorCount = matchedLogs.filter((entry) => entry.status === "failed").length;
+    const unknownCount = matchedLogs.filter((entry) => entry.status === "unknown").length;
+    const hasOnlyUnknownItems = matchedItems.length > 0 && matchedItems.every((item) => item.kind === "unknown");
+    const wasAlreadyImported = previousSourcePaths.has(normalizeArchivePath(sourcePath));
+    const firstIssue = matchedLogs.find((entry) => entry.status === "failed" || entry.status === "unknown");
+
+    if (hasOnlyUnknownItems || unknownCount > 0) {
+      return {
+        path: sourcePath,
+        status: "unknown",
+        addedCount,
+        skippedCount,
+        errorCount: 0,
+        message: firstIssue?.reason || "지원 형식으로 확정하지 못했습니다."
+      } satisfies DirectImportFileReport;
+    }
+
+    if (addedCount > 0) {
+      return {
+        path: sourcePath,
+        status: "added",
+        addedCount,
+        skippedCount,
+        errorCount,
+        message: unknownCount > 0 ? `미확인 ${unknownCount.toLocaleString()}개 포함` : "새 기록을 추가했습니다."
+      } satisfies DirectImportFileReport;
+    }
+
+    if (errorCount > 0) {
+      return {
+        path: sourcePath,
+        status: "failed",
+        addedCount: 0,
+        skippedCount,
+        errorCount,
+        message: firstIssue?.reason || "가져오기 중 오류가 발생했습니다."
+      } satisfies DirectImportFileReport;
+    }
+
+    return {
+      path: sourcePath,
+      status: "skipped",
+      addedCount: 0,
+      skippedCount: Math.max(skippedCount, wasAlreadyImported ? 1 : 0),
+      errorCount: 0,
+      message: matchedItems.length > 0 || wasAlreadyImported ? "이미 추가된 기록입니다." : "추가할 기록을 찾지 못했습니다."
+    } satisfies DirectImportFileReport;
+  });
+}
+
+function doesImportedPathCoverItem(sourcePath: string, item: ArchiveItem, mode: "file" | "directory") {
+  const itemSource = item.source_path || item.path;
+  return mode === "directory"
+    ? isPathInsideFolder(itemSource, sourcePath)
+    : normalizeArchivePath(sourcePath) === normalizeArchivePath(itemSource);
+}
+
+function doesScanLogBelongToPath(entry: ScanLogEntry, sourcePath: string, mode: "file" | "directory") {
+  if (!entry.path) return false;
+  return mode === "directory"
+    ? isPathInsideFolder(entry.path, sourcePath)
+    : normalizeArchivePath(entry.path) === normalizeArchivePath(sourcePath);
 }
 
 function clearLocalLifeData() {
