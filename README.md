@@ -30,7 +30,7 @@ LifeLine은 사진, 영상, 음악, 일기, 채팅 기록, 캘린더, 위치 기
 - 사진: `jpg`, `jpeg`, `png`, `webp`, `gif`, `heic`
 - 영상: `mp4`, `mov`, `avi`, `mkv`, `webm`
 - 음악: `mp3`, `wav`, `flac`, `m4a`, `aac`, `ogg`
-- 일기: `txt`, `pdf`, 일부 JSON 백업 형식
+- 일기: `txt`, `pdf`, 일부 JSON 백업 형식 ( 여러가지 일기앱 백업 방식 )
 - 채팅: Discord HTML/TXT, 카카오톡 TXT
 - 캘린더: `.ics`
 - 위치 기록: Google Timeline JSON
