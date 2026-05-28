@@ -1938,7 +1938,7 @@ h2 {
 .edge-flow {
   position: absolute;
   top: 50%;
-  width: clamp(150px, 14vw, 250px);
+  width: clamp(240px, 22vw, 380px);
   height: clamp(128px, 22vh, 184px);
   opacity: 0.92;
   mix-blend-mode: screen;
@@ -2077,81 +2077,81 @@ h2 {
 
 .edge-flow-left i,
 .edge-flow-right i {
-  left: -34px;
+  left: -46px;
 }
 
 .edge-flow i:nth-child(1) {
-  --edge-from-x: 106px;
+  --edge-from-x: 184px;
   --edge-from-y: -44px;
 }
 
 .edge-flow i:nth-child(2) {
-  --edge-from-x: 144px;
+  --edge-from-x: 238px;
   --edge-from-y: -18px;
 }
 
 .edge-flow i:nth-child(3) {
-  --edge-from-x: 128px;
+  --edge-from-x: 212px;
   --edge-from-y: 36px;
 }
 
 .edge-flow i:nth-child(4) {
-  --edge-from-x: 82px;
+  --edge-from-x: 154px;
   --edge-from-y: 54px;
 }
 
 .edge-flow i:nth-child(5) {
-  --edge-from-x: 164px;
+  --edge-from-x: 274px;
   --edge-from-y: 8px;
 }
 
 .edge-flow i:nth-child(6) {
-  --edge-from-x: 186px;
+  --edge-from-x: 306px;
   --edge-from-y: -52px;
 }
 
 .edge-flow i:nth-child(7) {
-  --edge-from-x: 206px;
+  --edge-from-x: 334px;
   --edge-from-y: 48px;
 }
 
 .edge-flow i:nth-child(8) {
-  --edge-from-x: 118px;
+  --edge-from-x: 198px;
   --edge-from-y: -70px;
 }
 
 .edge-flow i:nth-child(9) {
-  --edge-from-x: 224px;
+  --edge-from-x: 362px;
   --edge-from-y: -2px;
 }
 
 .edge-flow i:nth-child(10) {
-  --edge-from-x: 154px;
+  --edge-from-x: 256px;
   --edge-from-y: 72px;
 }
 
 .edge-flow i:nth-child(11) {
-  --edge-from-x: 238px;
+  --edge-from-x: 378px;
   --edge-from-y: -38px;
 }
 
 .edge-flow i:nth-child(12) {
-  --edge-from-x: 178px;
+  --edge-from-x: 292px;
   --edge-from-y: 58px;
 }
 
 .edge-flow i:nth-child(13) {
-  --edge-from-x: 248px;
+  --edge-from-x: 352px;
   --edge-from-y: 30px;
 }
 
 .edge-flow i:nth-child(14) {
-  --edge-from-x: 96px;
+  --edge-from-x: 168px;
   --edge-from-y: -32px;
 }
 
 .edge-flow i:nth-child(15) {
-  --edge-from-x: 214px;
+  --edge-from-x: 322px;
   --edge-from-y: -76px;
 }
 
@@ -5215,17 +5215,20 @@ h2 {
   }
 
   18% {
-    opacity: 0.2;
+    opacity: 0.34;
   }
 
-  66% {
-    opacity: 0.84;
+  62% {
+    opacity: 0.8;
   }
 
-  92%,
+  82% {
+    opacity: 0.42;
+  }
+
   100% {
     opacity: 0;
-    transform: translate(-14px, -50%) scale(0.28);
+    transform: translate(-22px, -50%) scale(0.24);
   }
 }
 
@@ -5236,17 +5239,20 @@ h2 {
   }
 
   24% {
-    opacity: 0.16;
+    opacity: 0.26;
   }
 
-  72% {
+  68% {
     opacity: 0.58;
   }
 
-  94%,
+  84% {
+    opacity: 0.3;
+  }
+
   100% {
     opacity: 0;
-    transform: translate(-14px, -50%) scale(0.22);
+    transform: translate(-22px, -50%) scale(0.2);
   }
 }
 

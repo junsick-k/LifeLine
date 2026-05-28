@@ -24,8 +24,12 @@
     }
   },
   "bundle": {
-    "active": false,
-    "targets": [],
-    "icon": []
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "icons/icon.ico"
+    ]
   }
 }
