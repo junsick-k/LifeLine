@@ -72,5 +72,3 @@ $env:Path="$env:USERPROFILE\.cargo\bin;$env:Path"
 ```env
 VITE_JAWG_ACCESS_TOKEN=your_jawg_access_token_here
 ```
-
-실제 토큰은 커밋하지 마세요. `.env`와 `.env.local`은 Git에서 제외되어야 합니다. 토큰이 없으면 앱은 기본 fallback 지도 타일을 사용합니다.
