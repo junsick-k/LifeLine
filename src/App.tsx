@@ -376,6 +376,7 @@ type TimelinePoint = {
   label: string;
   sublabel: string;
   count: number;
+  densityWeight: number;
   items: ArchiveItem[];
   position: number;
   side: "up" | "down";
@@ -844,6 +845,19 @@ const KIND_LABEL: Record<ArchiveKind, string> = {
   unknown: "미확인"
 };
 
+const RECORD_DENSITY_BASE_WEIGHTS: Record<ArchiveKind, number> = {
+  photo: 1,
+  video: 1.8,
+  diary: 7,
+  chat: 2.4,
+  text: 2.2,
+  music: 0.16,
+  calendar: 2.6,
+  location: 0.2,
+  other: 0.7,
+  unknown: 0.25
+};
+
 const RECORD_ICON_REGISTRY: Record<
   RecordIconId,
   {
@@ -852,14 +866,14 @@ const RECORD_ICON_REGISTRY: Record<
     assetPath?: string;
   }
 > = {
-  photo: { label: "사진", glyph: "▧" },
+  photo: { label: "사진", glyph: "▧", assetPath: "/icons/사진.png" },
   video: { label: "영상", glyph: "▶" },
   music: { label: "음악", glyph: "♪" },
   pdf: { label: "PDF", glyph: "P" },
-  diary: { label: "일기", glyph: "✎" },
+  diary: { label: "일기", glyph: "✎", assetPath: "/icons/일기.png" },
   text: { label: "문서", glyph: "T" },
-  calendar: { label: "일정", glyph: "◇" },
-  location: { label: "위치", glyph: "⌖" },
+  calendar: { label: "일정", glyph: "◇", assetPath: "/icons/네이버캘린더.png" },
+  location: { label: "위치", glyph: "⌖", assetPath: "/icons/지도.png" },
   kakao: { label: "카카오톡", glyph: "K", assetPath: "/icons/Kakaotalk.ico" },
   discord: { label: "Discord", glyph: "D", assetPath: "/icons/Discord.ico" },
   web: { label: "웹 기록", glyph: "◎" },
@@ -911,6 +925,7 @@ function App() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isTodayMemoriesOpen, setIsTodayMemoriesOpen] = useState(false);
   const [isUnknownFilesOpen, setIsUnknownFilesOpen] = useState(false);
+  const [isDayDetailCardOpen, setIsDayDetailCardOpen] = useState(false);
   const [deleteRequest, setDeleteRequest] = useState<DeleteRequest | null>(null);
   const [lifeEvents, setLifeEvents] = useState<LifeEvent[]>(() => loadLifeEvents());
   const [eventCategories, setEventCategories] = useState<BookmarkCategory[]>(() => loadBookmarkCategories());
@@ -2240,6 +2255,20 @@ function App() {
     setSelectedPoint(null);
   }
 
+  function moveCalendarYear(offset: number) {
+    if (!selectedYear) return;
+
+    const nextYear = Number(selectedYear) + offset;
+    const birthYear = profile?.birthDate ? new Date(profile.birthDate).getFullYear() : null;
+    const currentYear = new Date(todayDate).getFullYear();
+    if ((birthYear && nextYear < birthYear) || nextYear > currentYear) return;
+
+    playAppSound(SOUND_PATHS.timelineMove, 0.38);
+    setSelectedYear(String(nextYear));
+    setSelectedMonth(null);
+    setSelectedPoint(null);
+  }
+
   function moveSelectedDay(offset: number) {
     if (!selectedPoint || !isFullDate(selectedPoint.id)) return;
 
@@ -2257,6 +2286,12 @@ function App() {
 
   function canMoveCurrentTimelineUnit(offset: number) {
     if (selectedPoint && isFullDate(selectedPoint.id)) return offset < 0 || selectedPoint.id < todayDate;
+    if (mode === "month" && selectedYear) {
+      const nextYear = Number(selectedYear) + offset;
+      const birthYear = profile?.birthDate ? new Date(profile.birthDate).getFullYear() : null;
+      const currentYear = new Date(todayDate).getFullYear();
+      return (!birthYear || nextYear >= birthYear) && nextYear <= currentYear;
+    }
     if (mode === "day" && selectedYear && selectedMonth) {
       const nextDate = new Date(Number(selectedYear), Number(selectedMonth) - 1 + offset, 1);
       return toMonthInputValue(nextDate) <= todayDate.slice(0, 7);
@@ -2269,6 +2304,11 @@ function App() {
   function moveCurrentTimelineUnit(offset: number) {
     if (selectedPoint && isFullDate(selectedPoint.id)) {
       moveSelectedDay(offset);
+      return;
+    }
+
+    if (mode === "month" && selectedYear) {
+      moveCalendarYear(offset);
       return;
     }
 
@@ -2823,8 +2863,9 @@ function App() {
     return <ProfileSetup onStart={startLifeWithProfile} />;
   }
 
-  const canShowLeftFlow = introState !== "intro" && canMoveCurrentTimelineUnit(-1);
-  const canShowRightFlow = introState !== "intro" && canMoveCurrentTimelineUnit(1);
+  const shouldShowEdgeFlow = introState !== "intro" && !selectedPoint && !isDayDetailCardOpen;
+  const canShowLeftFlow = shouldShowEdgeFlow && canMoveCurrentTimelineUnit(-1);
+  const canShowRightFlow = shouldShowEdgeFlow && canMoveCurrentTimelineUnit(1);
 
   return (
     <>
@@ -2905,11 +2946,6 @@ function App() {
                 playAppSound(SOUND_PATHS.timelineSelect, 0.36);
               }}
             />
-          ) : null}
-          {mode !== "year" && !selectedPoint ? (
-            <button type="button" className="topbar-back-button" onClick={goBack} aria-label="뒤로" title="뒤로">
-              ←
-            </button>
           ) : null}
         </div>
 
@@ -3050,6 +3086,7 @@ function App() {
             onAddTag={addRecordTag}
             onRemoveTag={removeRecordTag}
             onRequestDelete={requestDeleteItems}
+            onDetailCardOpenChange={setIsDayDetailCardOpen}
           />
         ) : (
           <>
@@ -3099,6 +3136,11 @@ function App() {
                   onClick={() => setTimelineView((view) => (view === "line" ? "calendar" : "line"))}
                 >
                   {timelineView === "line" ? "달력형식으로 보기" : "시간선으로 보기"}
+                </button>
+              ) : null}
+              {mode !== "year" || selectedPoint ? (
+                <button type="button" className="view-toggle timeline-back-action" onClick={goBack} aria-label="뒤로" title="뒤로">
+                  ←
                 </button>
               ) : null}
             </div>
@@ -3278,45 +3320,24 @@ function App() {
 
 function EdgeFlowHints({ left, right }: { left: boolean; right: boolean }) {
   if (!left && !right) return null;
+  const particles = Array.from({ length: 16 }, (_, index) => index);
 
   return (
     <div className="edge-flow-hints" data-left={left ? "true" : "false"} data-right={right ? "true" : "false"} aria-hidden="true">
       {left ? (
         <span className="edge-flow edge-flow-left">
-          <i />
-          <i />
-          <i />
-          <i />
-          <i />
-          <i />
-          <i />
-          <i />
-          <i />
-          <i />
-          <i />
-          <i />
-          <i />
-          <i />
-          <i />
+          <span className="edge-beyond-glow" />
+          {particles.map((particle) => (
+            <i key={`left-${particle}`} />
+          ))}
         </span>
       ) : null}
       {right ? (
         <span className="edge-flow edge-flow-right">
-          <i />
-          <i />
-          <i />
-          <i />
-          <i />
-          <i />
-          <i />
-          <i />
-          <i />
-          <i />
-          <i />
-          <i />
-          <i />
-          <i />
-          <i />
+          <span className="edge-beyond-glow" />
+          {particles.map((particle) => (
+            <i key={`right-${particle}`} />
+          ))}
         </span>
       ) : null}
     </div>
@@ -5752,7 +5773,8 @@ function DayDetail({
   onRemoveEvent,
   onAddTag,
   onRemoveTag,
-  onRequestDelete
+  onRequestDelete,
+  onDetailCardOpenChange
 }: {
   point: TimelinePoint;
   allItems: ArchiveItem[];
@@ -5767,6 +5789,7 @@ function DayDetail({
   onAddTag: (item: ArchiveItem, tag: string) => void;
   onRemoveTag: (item: ArchiveItem, tag: string) => void;
   onRequestDelete: (items: ArchiveItem[]) => void;
+  onDetailCardOpenChange: (isOpen: boolean) => void;
 }) {
   const summary = getKindSummary(point.items);
   const displayItems = useMemo(() => point.items.filter((item) => item.kind !== "location"), [point.items]);
@@ -5898,6 +5921,12 @@ function DayDetail({
   const isRecordsDetailOpen = activeDetailCard?.section === "records";
   const isMediaDetailOpen = activeDetailCard?.section === "media";
   const isListDetailOpen = isRecordsDetailOpen || isMediaDetailOpen;
+  const isAnyDayDetailPanelOpen = Boolean(activeDetailCard || chatView || diaryView || mapView);
+
+  useEffect(() => {
+    onDetailCardOpenChange(isAnyDayDetailPanelOpen);
+    return () => onDetailCardOpenChange(false);
+  }, [isAnyDayDetailPanelOpen, onDetailCardOpenChange]);
 
   const tabs = useMemo(() => {
     return [
@@ -5976,12 +6005,17 @@ function DayDetail({
 
   function scrollToDaySection(chip: DayOverviewChip) {
     if (chip.section === "map") {
+      onDetailCardOpenChange(true);
       openLocationMap();
       return;
     }
 
     setDayDetailQuery("");
-    setActiveDetailCard((currentCard) => (currentCard?.id === chip.id ? null : chip));
+    setActiveDetailCard((currentCard) => {
+      const nextCard = currentCard?.id === chip.id ? null : chip;
+      onDetailCardOpenChange(Boolean(nextCard));
+      return nextCard;
+    });
     if (chip.kind) setActiveKind(chip.kind);
 
     window.setTimeout(() => {
@@ -6079,6 +6113,7 @@ function DayDetail({
   }, [diaryItems]);
 
   async function viewChat(item: ArchiveItem) {
+    onDetailCardOpenChange(true);
     setChatView({ item, messages: [], isLoading: true, error: null });
 
     try {
@@ -6099,6 +6134,7 @@ function DayDetail({
   }
 
   async function viewDiary(item: ArchiveItem) {
+    onDetailCardOpenChange(true);
     setDiaryView({ item, content: null, page: null, isLoading: true, error: null });
 
     try {
@@ -6129,6 +6165,7 @@ function DayDetail({
   async function openLocationMap() {
     if (!isFullDate(point.id)) return;
 
+    onDetailCardOpenChange(true);
     setMapView({ data: null, isLoading: true, error: null });
 
     try {
@@ -6168,10 +6205,7 @@ function DayDetail({
   }
 
   return (
-    <section className="day-detail">
-      <button type="button" className="day-detail-back" onClick={onBack} aria-label="뒤로" title="뒤로">
-        ←
-      </button>
+    <>
       <div className="day-detail-stepper" aria-label="day navigation">
         <button type="button" onClick={() => onMoveDay(-1)} aria-label="previous day">
           &larr;
@@ -6180,7 +6214,11 @@ function DayDetail({
           &rarr;
         </button>
       </div>
+      <button type="button" className="day-detail-back-floating" onClick={onBack} aria-label="뒤로" title="뒤로">
+        ←
+      </button>
 
+      <section className="day-detail">
       <div className="day-detail-header">
         <div>
           <p className="kicker">하루의 흔적</p>
@@ -6201,8 +6239,7 @@ function DayDetail({
           <div className="day-overview-copy">
           <span>남아 있는 기록</span>
           <strong>{dayOverview.sentence}</strong>
-          <p>{dayOverview.summaryText}</p>
-          </div>
+        </div>
           {!point.isUnknown && isFullDate(point.id) ? (
             <button
               type="button"
@@ -6362,6 +6399,7 @@ function DayDetail({
             onClick={() => {
               setActiveDetailCard(null);
               setDayDetailQuery("");
+              onDetailCardOpenChange(false);
             }}
           >
             닫기
@@ -6610,15 +6648,35 @@ function DayDetail({
       ) : null}
 
       {chatView ? (
-        <ChatDayPanel chatView={chatView} onClose={() => setChatView(null)} />
+        <ChatDayPanel
+          chatView={chatView}
+          onClose={() => {
+            setChatView(null);
+            onDetailCardOpenChange(false);
+          }}
+        />
       ) : null}
       {diaryView ? (
-        <DiaryDayPanel diaryView={diaryView} onClose={() => setDiaryView(null)} />
+        <DiaryDayPanel
+          diaryView={diaryView}
+          onClose={() => {
+            setDiaryView(null);
+            onDetailCardOpenChange(false);
+          }}
+        />
       ) : null}
       {mapView ? (
-        <DayLocationMapModal date={point.id} mapView={mapView} onClose={() => setMapView(null)} />
+        <DayLocationMapModal
+          date={point.id}
+          mapView={mapView}
+          onClose={() => {
+            setMapView(null);
+            onDetailCardOpenChange(false);
+          }}
+        />
       ) : null}
-    </section>
+      </section>
+    </>
   );
 }
 
@@ -9766,21 +9824,24 @@ function buildPoints(items: ArchiveItem[], mode: TimelineMode, birthDate?: strin
   }
 
   const sorted = [...buckets.entries()].sort(([left], [right]) => left.localeCompare(right));
-  const maxBucketCount = Math.max(0, ...sorted.map(([, bucketItems]) => bucketItems.length));
+  const bucketDensityWeights = sorted.map(([, bucketItems]) => getArchiveDensityWeight(bucketItems));
+  const maxBucketDensityWeight = Math.max(0, ...bucketDensityWeights);
 
   return sorted.map(([id, bucketItems], index) => {
     const isBirth = id === birthBucketId;
+    const densityWeight = bucketDensityWeights[index] ?? 0;
 
     return {
       id,
       label: getPointLabel(id, mode),
       sublabel: isBirth ? "태어난 날" : getPointSublabel(id, mode),
       count: bucketItems.length,
+      densityWeight,
       items: bucketItems,
       position: getPointPosition(index, sorted.length, mode, isBirth),
       side: index % 2 === 0 ? "up" : "down",
-      stemHeight: getStemHeight(bucketItems.length, maxBucketCount, isBirth),
-      heatLevel: getHeatLevel(bucketItems.length, maxBucketCount),
+      stemHeight: getStemHeight(densityWeight, maxBucketDensityWeight, isBirth),
+      heatLevel: getHeatLevel(densityWeight, maxBucketDensityWeight),
       hasDiary: bucketItems.some((item) => item.kind === "diary"),
       kinds: getKindsInItems(bucketItems),
       isBirth
@@ -9790,17 +9851,19 @@ function buildPoints(items: ArchiveItem[], mode: TimelineMode, birthDate?: strin
 
 function buildUnknownPoint(items: ArchiveItem[]): TimelinePoint | null {
   if (items.length === 0) return null;
+  const densityWeight = getArchiveDensityWeight(items);
 
   return {
     id: "unknown",
     label: "미확인",
     sublabel: "날짜 미확인",
     count: items.length,
+    densityWeight,
     items,
     position: 99,
     side: "up",
-    stemHeight: getStemHeight(items.length, items.length),
-    heatLevel: getHeatLevel(items.length, items.length),
+    stemHeight: getStemHeight(densityWeight, densityWeight),
+    heatLevel: getHeatLevel(densityWeight, densityWeight),
     hasDiary: items.some((item) => item.kind === "diary"),
     kinds: getKindsInItems(items),
     isUnknown: true
@@ -9809,21 +9872,38 @@ function buildUnknownPoint(items: ArchiveItem[]): TimelinePoint | null {
 
 function buildDatePoint(date: string, items: ArchiveItem[], birthDate?: string): TimelinePoint {
   const isBirth = birthDate === date;
+  const densityWeight = getArchiveDensityWeight(items);
 
   return {
     id: date,
     label: getPointLabel(date, "day"),
     sublabel: isBirth ? "태어난 날" : getPointSublabel(date, "day"),
     count: items.length,
+    densityWeight,
     items,
     position: 50,
     side: "up",
-    stemHeight: getStemHeight(items.length, items.length, isBirth),
-    heatLevel: getHeatLevel(items.length, items.length),
+    stemHeight: getStemHeight(densityWeight, densityWeight, isBirth),
+    heatLevel: getHeatLevel(densityWeight, densityWeight),
     hasDiary: items.some((item) => item.kind === "diary"),
     kinds: getKindsInItems(items),
     isBirth
   };
+}
+
+function getArchiveDensityWeight(items: ArchiveItem[]) {
+  return items.reduce((total, item) => total + getArchiveItemDensityWeight(item), 0);
+}
+
+function getArchiveItemDensityWeight(item: ArchiveItem) {
+  if (item.kind === "chat") {
+    const messageCount = Number(extractMessageCount(item.excerpt) ?? 0);
+    if (messageCount > 0) {
+      return Math.max(1.2, Math.min(24, Math.sqrt(messageCount) * 0.72));
+    }
+  }
+
+  return RECORD_DENSITY_BASE_WEIGHTS[item.kind] ?? 1;
 }
 
 function getStemHeight(count: number, maxCount: number, isBirth = false) {
