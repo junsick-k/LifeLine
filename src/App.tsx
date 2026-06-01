@@ -923,6 +923,7 @@ function App() {
   const [isEventPanelOpen, setIsEventPanelOpen] = useState(false);
   const [isStatsOpen, setIsStatsOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isHelpOpen, setIsHelpOpen] = useState(false);
   const [isTodayMemoriesOpen, setIsTodayMemoriesOpen] = useState(false);
   const [isUnknownFilesOpen, setIsUnknownFilesOpen] = useState(false);
   const [isDayDetailCardOpen, setIsDayDetailCardOpen] = useState(false);
@@ -1410,6 +1411,7 @@ function App() {
     !isFilterOpen &&
     !isEventPanelOpen &&
     !isSettingsOpen &&
+    !isHelpOpen &&
     !isTodayMemoriesOpen &&
     !isStatsOpen &&
     !isUnknownFilesOpen;
@@ -1493,6 +1495,7 @@ function App() {
     introState,
     isEventPanelOpen,
     isFilterOpen,
+    isHelpOpen,
     isLifeMapMode,
     isPathPanelOpen,
     isSettingsOpen,
@@ -1517,6 +1520,7 @@ function App() {
       isFilterOpen ||
       isEventPanelOpen ||
       isSettingsOpen ||
+      isHelpOpen ||
       isTodayMemoriesOpen ||
       isStatsOpen ||
       isUnknownFilesOpen ||
@@ -1531,6 +1535,10 @@ function App() {
     }
     if (isSettingsOpen) {
       setIsSettingsOpen(false);
+      return true;
+    }
+    if (isHelpOpen) {
+      setIsHelpOpen(false);
       return true;
     }
     if (isEventPanelOpen) {
@@ -2949,6 +2957,10 @@ function App() {
           ) : null}
         </div>
 
+        <button type="button" className="help-toggle" onClick={() => setIsHelpOpen(true)} aria-label="도움말" title="도움말">
+          ?
+        </button>
+
         <button type="button" className="settings-toggle" onClick={() => setIsSettingsOpen(true)} aria-label="설정 열기">
           ⚙
         </button>
@@ -3024,6 +3036,8 @@ function App() {
           onTestSound={(path, volume) => playAppSound(path, volume)}
         />
       ) : null}
+
+      {isHelpOpen ? <HelpModal onClose={() => setIsHelpOpen(false)} /> : null}
 
       {isTodayMemoriesOpen ? (
         <TodayMemoriesPanel
@@ -3176,6 +3190,17 @@ function App() {
                   disabled={timelineTravelPage >= maxTimelineTravelPage}
                 >
                   현재로 →
+                </button>
+              </div>
+            ) : null}
+
+            {!selectedPoint && (mode === "month" || mode === "day") ? (
+              <div className="timeline-travel-controls timeline-unit-controls" aria-label={mode === "month" ? "연도 이동" : "월 이동"}>
+                <button type="button" onClick={() => moveCurrentTimelineUnit(-1)} disabled={!canMoveCurrentTimelineUnit(-1)}>
+                  {mode === "month" ? "← 이전 연도" : "← 이전 달"}
+                </button>
+                <button type="button" onClick={() => moveCurrentTimelineUnit(1)} disabled={!canMoveCurrentTimelineUnit(1)}>
+                  {mode === "month" ? "다음 연도 →" : "다음 달 →"}
                 </button>
               </div>
             ) : null}
@@ -7236,6 +7261,69 @@ function CalendarView({
         })}
       </div>
     </div>
+  );
+}
+
+function HelpModal({ onClose }: { onClose: () => void }) {
+  return createPortal(
+    <div
+      className="help-modal-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <section className="help-modal" role="dialog" aria-modal="true" aria-label="LifeLine 도움말">
+        <header className="help-modal-head">
+          <div>
+            <span>LifeLine guide</span>
+            <h3>도움말</h3>
+            <p>시간선의 점과 빛이 무엇을 의미하는지, 핵심 화면을 짧게 안내합니다.</p>
+          </div>
+          <button type="button" className="panel-close" onClick={onClose} aria-label="도움말 닫기">
+            ×
+          </button>
+        </header>
+
+        <div className="help-section-grid">
+          <article>
+            <h4>LifeLine이란?</h4>
+            <p>사진, 일기, 채팅, 영상, 일정, 위치 기록을 날짜별로 모아 내 시간이 어떻게 흘러왔는지 보여주는 개인 아카이브입니다.</p>
+          </article>
+          <article>
+            <h4>시간여행</h4>
+            <p>연도에서 월, 날짜로 들어가며 기록이 남은 시기를 따라 탐색합니다. 좌우 이동으로 이전/다음 구간을 볼 수 있습니다.</p>
+          </article>
+          <article>
+            <h4>생애지도</h4>
+            <p>전체 생애 흐름을 멀리서 보고, 기록 밀도와 생애 이정표, 생애 범위를 함께 확인하는 화면입니다.</p>
+          </article>
+          <article>
+            <h4>하루 기록 보기</h4>
+            <p>일 상세 화면에서는 사진/영상 미리보기와 기록 카드가 먼저 보이고, 카드를 눌러 필요한 목록만 열어봅니다.</p>
+          </article>
+          <article>
+            <h4>검색과 필터</h4>
+            <p>기억 검색은 빠른 단어 탐색용이고, 필터는 기록 종류, 대상, 날짜 조건을 조합해 시간선을 좁혀 보는 기능입니다.</p>
+          </article>
+          <article>
+            <h4>중요한 순간</h4>
+            <p>직접 표시한 특별한 날입니다. 날짜 상세와 생애지도에서 다른 기록보다 조금 더 또렷한 흔적으로 남습니다.</p>
+          </article>
+        </div>
+
+        <div className="help-legend" aria-label="시간선 범례">
+          <h4>점과 빛의 의미</h4>
+          <ul>
+            <li><span className="help-dot help-dot-gold" />밝은 금빛 점은 기록이 많이 남아 있는 시기를 뜻합니다.</li>
+            <li><span className="help-dot help-dot-dim" />흐린 점은 기록이 적거나 없는 조용한 시기입니다.</li>
+            <li><span className="help-dot help-dot-multi" />작은 색 점들은 그 날짜나 연도에 포함된 기록 종류를 나타냅니다.</li>
+            <li><span className="help-dot help-dot-blue" />은은한 사건 표식은 북마크나 중요한 순간입니다.</li>
+            <li><span className="help-dot help-dot-silver" />생애지도 이정표는 나이와 생애 단계 기준으로 표시되는 보조 기준점입니다.</li>
+          </ul>
+        </div>
+      </section>
+    </div>,
+    document.body
   );
 }
 
