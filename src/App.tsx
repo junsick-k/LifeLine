@@ -1,4 +1,15 @@
-import { type CSSProperties, type FormEvent, type KeyboardEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type FormEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+  type SyntheticEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState
+} from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -1377,7 +1388,11 @@ function App() {
 
   const displayItems = useMemo(() => items.filter((item) => isArchiveItemVisibleToday(item, todayDate)), [items, todayDate]);
   const displayLifeEvents = useMemo(() => lifeEvents.filter((event) => isDateVisibleToday(event.date, todayDate)), [lifeEvents, todayDate]);
-  const filterDetailTargets = useMemo(() => buildFilterDetailTargetOptions(displayItems), [displayItems]);
+  const shouldPrepareFilterTargets = isFilterOpen || filter.detailTarget.length > 0 || filter.detailTargets.length > 0;
+  const filterDetailTargets = useMemo(
+    () => (shouldPrepareFilterTargets ? buildFilterDetailTargetOptions(displayItems) : []),
+    [displayItems, shouldPrepareFilterTargets]
+  );
   const visibleItems = useMemo(() => applyArchiveFilter(displayItems, filter), [displayItems, filter]);
 
   useEffect(() => {
@@ -1482,9 +1497,12 @@ function App() {
     return [];
   }, [datedItems, displayLifeEvents, mode, profile?.birthDate, selectedMonth, selectedYear, yearPoints]);
 
-  const duplicateGroups = useMemo(() => getDuplicateGroups(displayItems), [displayItems]);
+  const duplicateGroups = useMemo(() => (isSettingsOpen ? getDuplicateGroups(displayItems) : []), [displayItems, isSettingsOpen]);
   const todayMemories = useMemo(() => getTodayMemories(displayItems), [displayItems]);
-  const lifeStats = useMemo(() => buildLifeStats(displayItems, displayLifeEvents, profile), [displayItems, displayLifeEvents, profile]);
+  const lifeStats = useMemo(
+    () => (isStatsOpen ? buildLifeStats(displayItems, displayLifeEvents, profile) : []),
+    [displayItems, displayLifeEvents, isStatsOpen, profile]
+  );
   const quickSearchGroups = useMemo(
     () => groupQuickSearchResultsByDate(quickSearchHits, quickSearchEventHits, new Map(displayItems.map((item) => [item.path, item]))),
     [displayItems, quickSearchEventHits, quickSearchHits]
@@ -5104,9 +5122,6 @@ function SettingsPanel({
   onResetApp: () => void;
   onTestSound: (path: string, volume?: number) => void;
 }) {
-  const allTags = getAllTags(recordTags);
-  const importFreshness = useMemo(() => buildImportFreshness(items, directImports), [directImports, items]);
-  const directImportFreshness = importFreshness.find((entry) => entry.id === "direct") ?? null;
   const [diaryPatternText, setDiaryPatternText] = useState(settings.diaryPatterns.join("\n"));
   const [activeGuideId, setActiveGuideId] = useState<string | null>(null);
   const [editingShortcut, setEditingShortcut] = useState<KeyboardShortcutAction | null>(null);
@@ -5182,164 +5197,170 @@ function SettingsPanel({
         </div>
 
         <div className="settings-accordion">
-          <details className="settings-accordion-section">
-            <summary><span>데이터 관리</span><small>백업, 복원, 초기화</small></summary>
-            <div className="settings-accordion-body">
-          <section className="tool-card">
-            <strong>백업 / 복원</strong>
-            <p>DB에 저장된 기록과 설정을 JSON 백업으로 내보내거나 되돌립니다.</p>
-            <div className="tool-actions">
-              <button type="button" onClick={onExportBackup}>백업 저장</button>
-              <button type="button" onClick={onImportBackup}>백업 복원</button>
-            </div>
-          </section>
+          <SettingsSection
+            title="데이터 관리"
+            description="백업, 복원, 초기화"
+            render={() => (
+              <>
+                <section className="tool-card">
+                  <strong>백업 / 복원</strong>
+                  <p>DB에 저장된 기록과 설정을 JSON 백업으로 내보내거나 되돌립니다.</p>
+                  <div className="tool-actions">
+                    <button type="button" onClick={onExportBackup}>백업 저장</button>
+                    <button type="button" onClick={onImportBackup}>백업 복원</button>
+                  </div>
+                </section>
 
-          <section className="tool-card reset-card">
-            <strong>완전 초기화</strong>
-            <p>프로필, 적용 폴더, 스캔 기록, 설정, 태그, 중요 날짜를 모두 처음 상태로 되돌립니다. 원본 파일은 삭제하지 않습니다.</p>
-            <div className="tool-actions">
-              <button type="button" className="danger-button" onClick={onResetApp}>
-                LifeLine 초기화
-              </button>
-            </div>
-          </section>
+                <section className="tool-card reset-card">
+                  <strong>완전 초기화</strong>
+                  <p>프로필, 적용 폴더, 스캔 기록, 설정, 태그, 중요 날짜를 모두 처음 상태로 되돌립니다. 원본 파일은 삭제하지 않습니다.</p>
+                  <div className="tool-actions">
+                    <button type="button" className="danger-button" onClick={onResetApp}>
+                      LifeLine 초기화
+                    </button>
+                  </div>
+                </section>
+              </>
+            )}
+          />
 
-            </div>
-          </details>
+          <SettingsSection
+            title="기본 설정"
+            description="인트로, 사운드, 움직임, 일기 패턴"
+            defaultOpen
+            render={() => (
+              <>
+                <section className="tool-card">
+                  <strong>설정</strong>
+                  <label className="tool-check">
+                    <input
+                      type="checkbox"
+                      checked={settings.soundEnabled}
+                      onChange={(event) => onSettingsChange({ soundEnabled: event.target.checked })}
+                    />
+                    효과음 켜기
+                  </label>
+                  <label>
+                    볼륨
+                    <input
+                      type="range"
+                      min="0"
+                      max="1"
+                      step="0.05"
+                      value={settings.soundVolume}
+                      onChange={(event) => onSettingsChange({ soundVolume: Number(event.target.value) })}
+                    />
+                  </label>
+                  <label className="tool-check">
+                    <input
+                      type="checkbox"
+                      checked={settings.introSoundEnabled}
+                      onChange={(event) => onSettingsChange({ introSoundEnabled: event.target.checked })}
+                    />
+                    인트로 사운드
+                  </label>
+                  <label className="tool-check">
+                    <input
+                      type="checkbox"
+                      checked={settings.hoverSoundEnabled}
+                      onChange={(event) => onSettingsChange({ hoverSoundEnabled: event.target.checked })}
+                    />
+                    Hover 잔향
+                  </label>
+                  <label className="tool-check">
+                    <input
+                      type="checkbox"
+                      checked={settings.ambientEnabled}
+                      onChange={(event) => onSettingsChange({ ambientEnabled: event.target.checked })}
+                    />
+                    생애지도 ambience
+                  </label>
+                  <label>
+                    Ambience 볼륨
+                    <input
+                      type="range"
+                      min="0"
+                      max="1"
+                      step="0.05"
+                      value={settings.ambientVolume}
+                      onChange={(event) => onSettingsChange({ ambientVolume: Number(event.target.value) })}
+                    />
+                  </label>
+                  <div className="tool-actions">
+                    <button type="button" onClick={() => onTestSound(SOUND_PATHS.timelineClick, 0.34)}>클릭음 테스트</button>
+                    <button type="button" onClick={() => onTestSound(SOUND_PATHS.timelineSelect, 0.42)}>선택음 테스트</button>
+                    <button type="button" onClick={() => onTestSound(SOUND_PATHS.timelineMove, 0.46)}>이동음 테스트</button>
+                  </div>
+                  <label className="tool-check">
+                    <input
+                      type="checkbox"
+                      checked={settings.showIntroOnLaunch}
+                      onChange={(event) => onSettingsChange({ showIntroOnLaunch: event.target.checked })}
+                    />
+                    시작할 때 인트로 보기
+                  </label>
+                  <label className="tool-check privacy-mode-toggle">
+                    <input
+                      type="checkbox"
+                      checked={settings.privacyModeEnabled}
+                      onChange={(event) => onSettingsChange({ privacyModeEnabled: event.target.checked })}
+                    />
+                    <span>
+                      개인정보 모드
+                      <small>켜면 민감한 기록을 흐리게 표시합니다.</small>
+                    </span>
+                  </label>
+                  <label>
+                    움직임 효과
+                    <select
+                      value={settings.motionLevel}
+                      onChange={(event) => onSettingsChange({ motionLevel: event.target.value as MotionLevel })}
+                    >
+                      <option value="full">Full - 빛결과 호흡감 켜기</option>
+                      <option value="reduced">Reduced - 은은하게 줄이기</option>
+                      <option value="off">Off - 반복 움직임 끄기</option>
+                    </select>
+                  </label>
+                  <div className="tool-actions">
+                    <button type="button" onClick={onReplayIntro}>인트로 다시 보기</button>
+                    <button type="button" onClick={onShowDatabasePath}>DB 위치 보기</button>
+                  </div>
+                </section>
 
-          <details className="settings-accordion-section" open>
-            <summary><span>기본 설정</span><small>인트로, 사운드, 움직임, 일기 패턴</small></summary>
-            <div className="settings-accordion-body">
-          <section className="tool-card">
-            <strong>설정</strong>
-            <label className="tool-check">
-              <input
-                type="checkbox"
-                checked={settings.soundEnabled}
-                onChange={(event) => onSettingsChange({ soundEnabled: event.target.checked })}
-              />
-              효과음 켜기
-            </label>
-            <label>
-              볼륨
-              <input
-                type="range"
-                min="0"
-                max="1"
-                step="0.05"
-                value={settings.soundVolume}
-                onChange={(event) => onSettingsChange({ soundVolume: Number(event.target.value) })}
-              />
-            </label>
-            <label className="tool-check">
-              <input
-                type="checkbox"
-                checked={settings.introSoundEnabled}
-                onChange={(event) => onSettingsChange({ introSoundEnabled: event.target.checked })}
-              />
-              인트로 사운드
-            </label>
-            <label className="tool-check">
-              <input
-                type="checkbox"
-                checked={settings.hoverSoundEnabled}
-                onChange={(event) => onSettingsChange({ hoverSoundEnabled: event.target.checked })}
-              />
-              Hover 잔향
-            </label>
-            <label className="tool-check">
-              <input
-                type="checkbox"
-                checked={settings.ambientEnabled}
-                onChange={(event) => onSettingsChange({ ambientEnabled: event.target.checked })}
-              />
-              생애지도 ambience
-            </label>
-            <label>
-              Ambience 볼륨
-              <input
-                type="range"
-                min="0"
-                max="1"
-                step="0.05"
-                value={settings.ambientVolume}
-                onChange={(event) => onSettingsChange({ ambientVolume: Number(event.target.value) })}
-              />
-            </label>
-            <div className="tool-actions">
-              <button type="button" onClick={() => onTestSound(SOUND_PATHS.timelineClick, 0.34)}>클릭음 테스트</button>
-              <button type="button" onClick={() => onTestSound(SOUND_PATHS.timelineSelect, 0.42)}>선택음 테스트</button>
-              <button type="button" onClick={() => onTestSound(SOUND_PATHS.timelineMove, 0.46)}>이동음 테스트</button>
-            </div>
-            <label className="tool-check">
-              <input
-                type="checkbox"
-                checked={settings.showIntroOnLaunch}
-                onChange={(event) => onSettingsChange({ showIntroOnLaunch: event.target.checked })}
-              />
-              시작할 때 인트로 보기
-            </label>
-            <label className="tool-check privacy-mode-toggle">
-              <input
-                type="checkbox"
-                checked={settings.privacyModeEnabled}
-                onChange={(event) => onSettingsChange({ privacyModeEnabled: event.target.checked })}
-              />
-              <span>
-                개인정보 모드
-                <small>켜면 민감한 기록을 흐리게 표시합니다.</small>
-              </span>
-            </label>
-            <label>
-              움직임 효과
-              <select
-                value={settings.motionLevel}
-                onChange={(event) => onSettingsChange({ motionLevel: event.target.value as MotionLevel })}
-              >
-                <option value="full">Full - 빛결과 호흡감 켜기</option>
-                <option value="reduced">Reduced - 은은하게 줄이기</option>
-                <option value="off">Off - 반복 움직임 끄기</option>
-              </select>
-            </label>
-            <div className="tool-actions">
-              <button type="button" onClick={onReplayIntro}>인트로 다시 보기</button>
-              <button type="button" onClick={onShowDatabasePath}>DB 위치 보기</button>
-            </div>
-          </section>
+                <section className="tool-card">
+                  <strong>일기 파일명 패턴</strong>
+                  <p>TXT/PDF/JSON은 아래 패턴과 맞을 때만 일기로 분류합니다. 애매한 파일은 미확인으로 보냅니다.</p>
+                  <label>
+                    패턴 목록
+                    <textarea
+                      value={diaryPatternText}
+                      onChange={(event) => setDiaryPatternText(event.target.value)}
+                      onBlur={applyDiaryPatterns}
+                      rows={6}
+                      placeholder={"diary\njournal\nhaema\n일기\nyyyy-mm\nyy-mm-dd"}
+                    />
+                  </label>
+                  <div className="tool-actions">
+                    <button type="button" onClick={applyDiaryPatterns}>패턴 저장</button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDiaryPatternText(DEFAULT_DIARY_PATTERNS.join("\n"));
+                        onSettingsChange({ diaryPatterns: DEFAULT_DIARY_PATTERNS });
+                      }}
+                    >
+                      기본값
+                    </button>
+                  </div>
+                </section>
+              </>
+            )}
+          />
 
-          <section className="tool-card">
-            <strong>일기 파일명 패턴</strong>
-            <p>TXT/PDF/JSON은 아래 패턴과 맞을 때만 일기로 분류합니다. 애매한 파일은 미확인으로 보냅니다.</p>
-            <label>
-              패턴 목록
-              <textarea
-                value={diaryPatternText}
-                onChange={(event) => setDiaryPatternText(event.target.value)}
-                onBlur={applyDiaryPatterns}
-                rows={6}
-                placeholder={"diary\njournal\nhaema\n일기\nyyyy-mm\nyy-mm-dd"}
-              />
-            </label>
-            <div className="tool-actions">
-              <button type="button" onClick={applyDiaryPatterns}>패턴 저장</button>
-              <button
-                type="button"
-                onClick={() => {
-                  setDiaryPatternText(DEFAULT_DIARY_PATTERNS.join("\n"));
-                  onSettingsChange({ diaryPatterns: DEFAULT_DIARY_PATTERNS });
-                }}
-              >
-                기본값
-              </button>
-            </div>
-          </section>
-
-            </div>
-          </details>
-
-          <details className="settings-accordion-section">
-            <summary><span>키보드 단축키</span><small>방향키, 뒤로가기, 팝업 닫기</small></summary>
-            <div className="settings-accordion-body">
+          <SettingsSection
+            title="키보드 단축키"
+            description="방향키, 뒤로가기, 팝업 닫기"
+            render={() => (
               <section className="tool-card tool-card-wide shortcut-settings-card">
                 <strong>키보드 단축키</strong>
                 <p>입력창에 커서가 있을 때는 단축키가 동작하지 않습니다. 변경 중에는 원하는 키를 한 번 눌러 저장하세요.</p>
@@ -5365,191 +5386,235 @@ function SettingsPanel({
                   <button type="button" onClick={resetKeyboardShortcuts}>기본값 복원</button>
                 </div>
               </section>
-            </div>
-          </details>
-
-          <details className="settings-accordion-section">
-            <summary><span>기록 관리</span><small>중복, 제거 복구, 태그, 스캔 로그</small></summary>
-            <div className="settings-accordion-body">
-          <section className="tool-card">
-            <strong>중복 의심</strong>
-            <p>파일명과 용량이 같은 기록을 묶었습니다.</p>
-            <div className="tool-result-list compact">
-              {duplicateGroups.slice(0, 8).map((group) => (
-                <button type="button" key={group.key} onClick={() => onOpenItem(group.items[0])}>
-                  <b>{group.name}</b>
-                  <span>{group.items.length}개 · {formatBytes(group.size)}</span>
-                </button>
-              ))}
-              {duplicateGroups.length === 0 ? <p>중복 의심 기록이 없습니다.</p> : null}
-            </div>
-          </section>
-
-          <section className="tool-card removed-records-card">
-            <strong>최근 제거한 기록</strong>
-            <p>앱에서만 삭제한 기록을 다시 LifeLine에 표시할 수 있습니다. 원본 파일은 건드리지 않습니다.</p>
-            <div className="tool-actions">
-              <button type="button" onClick={onRestoreAllRemovedRecords} disabled={removedRecords.length === 0}>
-                전체 복구
-              </button>
-            </div>
-            <div className="removed-record-list">
-              {removedRecords.slice(0, 12).map((batch) => {
-                const firstItem = batch.items[0];
-                const summary = summarizeRemovedBatch(batch);
-
-                return (
-                  <article key={batch.id}>
-                    <div>
-                      <b>{firstItem ? getRecordTitle(firstItem) : "제거한 기록"}</b>
-                      <span>{summary}</span>
-                      <small>{formatDateTime(batch.removedAt)}</small>
-                    </div>
-                    <button type="button" onClick={() => onRestoreRemovedBatch(batch.id)}>
-                      복구
-                    </button>
-                  </article>
-                );
-              })}
-              {removedRecords.length === 0 ? <p>최근 제거한 기록이 없습니다.</p> : null}
-            </div>
-          </section>
-
-          <section className="tool-card direct-import-card">
-            <strong>직접 추가한 기록</strong>
-            <p>지원 형식 화면에서 직접 넣은 파일 묶음입니다. 필요하면 LifeLine에서만 제거할 수 있습니다.</p>
-            <div className="direct-import-list">
-              {directImports.slice(0, 12).map((record) => (
-                <article key={record.id}>
-                  <div>
-                    <b>{record.title}</b>
-                    <span>{record.itemCount.toLocaleString()}개 · {record.addedCount.toLocaleString()}개 추가 · {record.skippedCount.toLocaleString()}개 제외</span>
-                    <small>{formatDateTime(record.addedAt)} · {summarizePath(record.sourcePaths[0] ?? "원본 경로 없음")}</small>
-                  </div>
-                  <button type="button" onClick={() => onRemoveDirectImport(record.id)}>
-                    앱에서 제거
-                  </button>
-                </article>
-              ))}
-              {directImports.length === 0 ? <p>직접 추가한 기록이 아직 없습니다.</p> : null}
-            </div>
-          </section>
-
-          <section className="tool-card">
-            <strong>태그</strong>
-            <p>날짜 상세의 문서 카드에서 태그를 추가할 수 있습니다.</p>
-            <div className="tool-chip-list">
-              {allTags.map((tag) => (
-                <button type="button" key={tag}>
-                  #{tag}
-                </button>
-              ))}
-              {allTags.length === 0 ? <p>아직 태그가 없습니다.</p> : null}
-            </div>
-          </section>
-
-          <BookmarkCategorySettings
-            categories={eventCategories}
-            events={events}
-            onAdd={onAddBookmarkCategory}
-            onUpdate={onUpdateBookmarkCategory}
-            onRemove={onRemoveBookmarkCategory}
+            )}
           />
 
-          <section className="tool-card tool-card-wide">
-            <strong>스캔 로그</strong>
-            <p>최근 스캔에서 인식/미확인/실패한 파일입니다. 현재 {items.length.toLocaleString()}개 기록, {scannedFolders.length.toLocaleString()}개 폴더가 적용 중입니다.</p>
-            <div className="tool-actions">
-              <button type="button" onClick={onClearScanLog}>로그 비우기</button>
-            </div>
-            <div className="scan-log-list">
-              {scanLog.slice(0, 40).map((entry, index) => (
-                <article key={`${entry.path}-${index}`} data-status={entry.status}>
-                  <b>{entry.file_name}</b>
-                  <span>{entry.status} · {entry.record_count}개 · {entry.date}</span>
-                  <small>{entry.reason}</small>
-                </article>
-              ))}
-              {scanLog.length === 0 ? <p>아직 스캔 로그가 없습니다.</p> : null}
-            </div>
-          </section>
+          <SettingsSection
+            title="기록 관리"
+            description="중복, 제거 복구, 태그, 스캔 로그"
+            render={() => {
+              const allTags = getAllTags(recordTags);
 
-            </div>
-          </details>
-
-          <details className="settings-accordion-section" open>
-            <summary><span>지원 형식 / 파일 직접 추가</span><small>형식별 파일 추가와 최신화 상태</small></summary>
-            <div className="settings-accordion-body">
-          <section className="tool-card tool-card-wide">
-            <strong>지원 형식 / 파일 직접 추가</strong>
-            <p>파일을 직접 추가하고, 각 종류별로 어디까지 넣었는지도 함께 확인합니다.</p>
-            <div className="supported-format-list">
-              <article>
-                <div>
-                  <b>네이버 캘린더</b>
-                  <small>.ics 일정 백업 파일을 날짜별 일정 기록으로 추가합니다.</small>
-                  <span>ICS</span>
-                  <FormatFreshnessInfo
-                    entry={importFreshness.find((entry) => entry.id === "calendar") ?? null}
-                    mutedIds={settings.freshnessHintMutedIds}
-                    onToggleHint={(id) => toggleFreshnessHint(settings, onSettingsChange, id)}
-                  />
-                </div>
-                <div className="supported-format-actions">
-                  <button type="button" onClick={onImportCalendarIcs}>파일 추가</button>
-                  <button type="button" onClick={() => setActiveGuideId("calendar")}>가져오는 법</button>
-                </div>
-              </article>
-              <article>
-                <div>
-                  <b>파일 직접 추가</b>
-                  <small>지원 형식 화면에서 직접 추가한 파일들의 최신화 상태입니다.</small>
-                  <span>DIRECT</span>
-                  <FormatFreshnessInfo
-                    entry={directImportFreshness}
-                    mutedIds={settings.freshnessHintMutedIds}
-                    onToggleHint={(id) => toggleFreshnessHint(settings, onSettingsChange, id)}
-                  />
-                </div>
-              </article>
-              {SUPPORTED_FILE_FORMATS.map((format) => {
-                const freshness = importFreshness.find((entry) => entry.id === format.id) ?? null;
-
-                return (
-                  <article key={format.id}>
-                    <div>
-                      <b>{format.title}</b>
-                      <small>{format.description}</small>
-                      <span>{format.extensions.map((extension) => extension.toUpperCase()).join(" · ")}</span>
-                      <FormatFreshnessInfo
-                        entry={freshness}
-                        mutedIds={settings.freshnessHintMutedIds}
-                        onToggleHint={(id) => toggleFreshnessHint(settings, onSettingsChange, id)}
-                      />
+              return (
+                <>
+                  <section className="tool-card">
+                    <strong>중복 의심</strong>
+                    <p>파일명과 용량이 같은 기록을 묶었습니다.</p>
+                    <div className="tool-result-list compact">
+                      {duplicateGroups.slice(0, 8).map((group) => (
+                        <button type="button" key={group.key} onClick={() => onOpenItem(group.items[0])}>
+                          <b>{group.name}</b>
+                          <span>{group.items.length}개 · {formatBytes(group.size)}</span>
+                        </button>
+                      ))}
+                      {duplicateGroups.length === 0 ? <p>중복 의심 기록이 없습니다.</p> : null}
                     </div>
-                    <div className="supported-format-actions">
-                      <button type="button" onClick={() => onImportSupportedFiles(format)}>파일 추가</button>
-                      {format.allowDirectory ? (
-                        <button type="button" onClick={() => onImportSupportedFiles(format, "directory")}>폴더 추가</button>
-                      ) : null}
-                      {IMPORT_GUIDES[format.id] ? (
-                        <button type="button" onClick={() => setActiveGuideId(format.id)}>가져오는 법</button>
-                      ) : null}
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          </section>
+                  </section>
 
-            </div>
-          </details>
+                  <section className="tool-card removed-records-card">
+                    <strong>최근 제거한 기록</strong>
+                    <p>앱에서만 삭제한 기록을 다시 LifeLine에 표시할 수 있습니다. 원본 파일은 건드리지 않습니다.</p>
+                    <div className="tool-actions">
+                      <button type="button" onClick={onRestoreAllRemovedRecords} disabled={removedRecords.length === 0}>
+                        전체 복구
+                      </button>
+                    </div>
+                    <div className="removed-record-list">
+                      {removedRecords.slice(0, 12).map((batch) => {
+                        const firstItem = batch.items[0];
+                        const summary = summarizeRemovedBatch(batch);
+
+                        return (
+                          <article key={batch.id}>
+                            <div>
+                              <b>{firstItem ? getRecordTitle(firstItem) : "제거한 기록"}</b>
+                              <span>{summary}</span>
+                              <small>{formatDateTime(batch.removedAt)}</small>
+                            </div>
+                            <button type="button" onClick={() => onRestoreRemovedBatch(batch.id)}>
+                              복구
+                            </button>
+                          </article>
+                        );
+                      })}
+                      {removedRecords.length === 0 ? <p>최근 제거한 기록이 없습니다.</p> : null}
+                    </div>
+                  </section>
+
+                  <section className="tool-card direct-import-card">
+                    <strong>직접 추가한 기록</strong>
+                    <p>지원 형식 화면에서 직접 넣은 파일 묶음입니다. 필요하면 LifeLine에서만 제거할 수 있습니다.</p>
+                    <div className="direct-import-list">
+                      {directImports.slice(0, 12).map((record) => (
+                        <article key={record.id}>
+                          <div>
+                            <b>{record.title}</b>
+                            <span>{record.itemCount.toLocaleString()}개 · {record.addedCount.toLocaleString()}개 추가 · {record.skippedCount.toLocaleString()}개 제외</span>
+                            <small>{formatDateTime(record.addedAt)} · {summarizePath(record.sourcePaths[0] ?? "원본 경로 없음")}</small>
+                          </div>
+                          <button type="button" onClick={() => onRemoveDirectImport(record.id)}>
+                            앱에서 제거
+                          </button>
+                        </article>
+                      ))}
+                      {directImports.length === 0 ? <p>직접 추가한 기록이 아직 없습니다.</p> : null}
+                    </div>
+                  </section>
+
+                  <section className="tool-card">
+                    <strong>태그</strong>
+                    <p>날짜 상세의 문서 카드에서 태그를 추가할 수 있습니다.</p>
+                    <div className="tool-chip-list">
+                      {allTags.map((tag) => (
+                        <button type="button" key={tag}>
+                          #{tag}
+                        </button>
+                      ))}
+                      {allTags.length === 0 ? <p>아직 태그가 없습니다.</p> : null}
+                    </div>
+                  </section>
+
+                  <BookmarkCategorySettings
+                    categories={eventCategories}
+                    events={events}
+                    onAdd={onAddBookmarkCategory}
+                    onUpdate={onUpdateBookmarkCategory}
+                    onRemove={onRemoveBookmarkCategory}
+                  />
+
+                  <section className="tool-card tool-card-wide">
+                    <strong>스캔 로그</strong>
+                    <p>최근 스캔에서 인식/미확인/실패한 파일입니다. 현재 {items.length.toLocaleString()}개 기록, {scannedFolders.length.toLocaleString()}개 폴더가 적용 중입니다.</p>
+                    <div className="tool-actions">
+                      <button type="button" onClick={onClearScanLog}>로그 비우기</button>
+                    </div>
+                    <div className="scan-log-list">
+                      {scanLog.slice(0, 40).map((entry, index) => (
+                        <article key={`${entry.path}-${index}`} data-status={entry.status}>
+                          <b>{entry.file_name}</b>
+                          <span>{entry.status} · {entry.record_count}개 · {entry.date}</span>
+                          <small>{entry.reason}</small>
+                        </article>
+                      ))}
+                      {scanLog.length === 0 ? <p>아직 스캔 로그가 없습니다.</p> : null}
+                    </div>
+                  </section>
+                </>
+              );
+            }}
+          />
+
+          <SettingsSection
+            title="지원 형식 / 파일 직접 추가"
+            description="형식별 파일 추가와 최신화 상태"
+            render={() => {
+              const importFreshness = buildImportFreshness(items, directImports);
+              const directImportFreshness = importFreshness.find((entry) => entry.id === "direct") ?? null;
+
+              return (
+                <section className="tool-card tool-card-wide">
+                  <strong>지원 형식 / 파일 직접 추가</strong>
+                  <p>파일을 직접 추가하고, 각 종류별로 어디까지 넣었는지도 함께 확인합니다.</p>
+                  <div className="supported-format-list">
+                    <article>
+                      <div>
+                        <b>네이버 캘린더</b>
+                        <small>.ics 일정 백업 파일을 날짜별 일정 기록으로 추가합니다.</small>
+                        <span>ICS</span>
+                        <FormatFreshnessInfo
+                          entry={importFreshness.find((entry) => entry.id === "calendar") ?? null}
+                          mutedIds={settings.freshnessHintMutedIds}
+                          onToggleHint={(id) => toggleFreshnessHint(settings, onSettingsChange, id)}
+                        />
+                      </div>
+                      <div className="supported-format-actions">
+                        <button type="button" onClick={onImportCalendarIcs}>파일 추가</button>
+                        <button type="button" onClick={() => setActiveGuideId("calendar")}>가져오는 법</button>
+                      </div>
+                    </article>
+                    <article>
+                      <div>
+                        <b>파일 직접 추가</b>
+                        <small>지원 형식 화면에서 직접 추가한 파일들의 최신화 상태입니다.</small>
+                        <span>DIRECT</span>
+                        <FormatFreshnessInfo
+                          entry={directImportFreshness}
+                          mutedIds={settings.freshnessHintMutedIds}
+                          onToggleHint={(id) => toggleFreshnessHint(settings, onSettingsChange, id)}
+                        />
+                      </div>
+                    </article>
+                    {SUPPORTED_FILE_FORMATS.map((format) => {
+                      const freshness = importFreshness.find((entry) => entry.id === format.id) ?? null;
+
+                      return (
+                        <article key={format.id}>
+                          <div>
+                            <b>{format.title}</b>
+                            <small>{format.description}</small>
+                            <span>{format.extensions.map((extension) => extension.toUpperCase()).join(" · ")}</span>
+                            <FormatFreshnessInfo
+                              entry={freshness}
+                              mutedIds={settings.freshnessHintMutedIds}
+                              onToggleHint={(id) => toggleFreshnessHint(settings, onSettingsChange, id)}
+                            />
+                          </div>
+                          <div className="supported-format-actions">
+                            <button type="button" onClick={() => onImportSupportedFiles(format)}>파일 추가</button>
+                            {format.allowDirectory ? (
+                              <button type="button" onClick={() => onImportSupportedFiles(format, "directory")}>폴더 추가</button>
+                            ) : null}
+                            {IMPORT_GUIDES[format.id] ? (
+                              <button type="button" onClick={() => setActiveGuideId(format.id)}>가져오는 법</button>
+                            ) : null}
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            }}
+          />
         </div>
         {activeGuide ? (
           <ImportGuideModal guide={activeGuide} onClose={() => setActiveGuideId(null)} />
         ) : null}
       </section>
     </div>
+  );
+}
+
+function SettingsSection({
+  title,
+  description,
+  defaultOpen = false,
+  render
+}: {
+  title: string;
+  description: string;
+  defaultOpen?: boolean;
+  render: () => ReactNode;
+}) {
+  const [isOpen, setIsOpen] = useState(defaultOpen);
+  const [hasOpened, setHasOpened] = useState(defaultOpen);
+
+  function handleToggle(event: SyntheticEvent<HTMLDetailsElement>) {
+    const nextOpen = event.currentTarget.open;
+    setIsOpen(nextOpen);
+    if (nextOpen) {
+      setHasOpened(true);
+    }
+  }
+
+  return (
+    <details className="settings-accordion-section" open={isOpen} onToggle={handleToggle}>
+      <summary>
+        <span>{title}</span>
+        <small>{description}</small>
+      </summary>
+      {hasOpened ? <div className="settings-accordion-body">{render()}</div> : null}
+    </details>
   );
 }
 
