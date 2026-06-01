@@ -456,7 +456,7 @@ h2 {
   position: relative;
   grid-column: 3;
   justify-self: end;
-  width: 178px;
+  width: 48px;
   margin-right: 124px;
 }
 
@@ -697,12 +697,124 @@ h2 {
 }
 
 .path-toggle span::before {
-  content: "경로 설정";
+  content: "기록 추가";
   font-size: 0.82rem;
 }
 
 .path-toggle small {
   display: none;
+}
+
+.ui-icon-button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  padding: 0;
+  overflow: visible;
+}
+
+.ui-icon-button-image {
+  display: block;
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+  filter:
+    grayscale(0.18)
+    drop-shadow(0 0 10px rgba(228, 179, 99, 0.14));
+  pointer-events: none;
+}
+
+.ui-icon-button-fallback {
+  max-width: 36px;
+  overflow: hidden;
+  color: #f8e8c6;
+  font-size: 0.7rem;
+  font-weight: 950;
+  line-height: 1.1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.ui-icon-button-tooltip {
+  position: absolute;
+  z-index: 120;
+  top: calc(100% + 9px);
+  left: 50%;
+  width: max-content;
+  max-width: 160px;
+  padding: 6px 9px;
+  border: 1px solid rgba(228, 179, 99, 0.2);
+  border-radius: 999px;
+  color: #fff3d4;
+  background:
+    radial-gradient(circle at 16% 0%, rgba(228, 179, 99, 0.2), transparent 4rem),
+    rgba(5, 9, 7, 0.9);
+  box-shadow:
+    0 12px 34px rgba(0, 0, 0, 0.32),
+    0 0 22px rgba(228, 179, 99, 0.12);
+  font-size: 0.74rem;
+  font-weight: 900;
+  line-height: 1;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -4px);
+  transition:
+    opacity 160ms ease,
+    transform 160ms ease;
+  white-space: nowrap;
+}
+
+.ui-icon-button:hover .ui-icon-button-tooltip,
+.ui-icon-button:focus-visible .ui-icon-button-tooltip {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.ui-icon-button:hover .ui-icon-button-image,
+.ui-icon-button:focus-visible .ui-icon-button-image {
+  filter:
+    grayscale(0)
+    drop-shadow(0 0 14px rgba(228, 179, 99, 0.24));
+}
+
+.ui-icon-button-badge {
+  position: absolute;
+  right: -4px;
+  top: -5px;
+  display: grid;
+  min-width: 18px;
+  height: 18px;
+  place-items: center;
+  border: 1px solid rgba(5, 9, 7, 0.42);
+  border-radius: 999px;
+  padding: 0 5px;
+  color: #071009;
+  background: #e4b363;
+  box-shadow: 0 0 16px rgba(228, 179, 99, 0.22);
+  font-size: 0.66rem;
+  font-weight: 950;
+  line-height: 1;
+}
+
+.path-toggle.ui-icon-button {
+  width: 48px;
+  min-width: 48px;
+  height: 48px;
+  min-height: 48px;
+  padding: 0;
+}
+
+.path-toggle.ui-icon-button span::before {
+  content: none;
+}
+
+.path-toggle.ui-icon-button .ui-icon-button-tooltip {
+  color: #fff3d4;
+  font-size: 0.74rem;
 }
 
 .path-panel {
@@ -1520,6 +1632,12 @@ h2 {
   color: rgba(248, 232, 198, 0.9);
 }
 
+.supported-format-launch-card {
+  background:
+    radial-gradient(circle at 8% 12%, rgba(228, 179, 99, 0.08), transparent 34%),
+    rgba(255, 255, 255, 0.035);
+}
+
 .import-guide-backdrop {
   position: fixed;
   inset: 0;
@@ -1606,6 +1724,82 @@ h2 {
   font-weight: 900;
 }
 
+.supported-format-modal {
+  width: min(720px, 100%);
+}
+
+.supported-format-picker {
+  display: grid;
+  gap: 8px;
+}
+
+.supported-format-picker span {
+  color: rgba(248, 232, 198, 0.76);
+  font-size: 0.82rem;
+  font-weight: 950;
+}
+
+.supported-format-picker select {
+  width: 100%;
+  border: 1px solid rgba(228, 179, 99, 0.18);
+  border-radius: 16px;
+  padding: 12px 14px;
+  color: #f8e8c6;
+  background:
+    linear-gradient(135deg, rgba(228, 179, 99, 0.1), rgba(255, 255, 255, 0.03)),
+    rgba(0, 0, 0, 0.32);
+  font-weight: 900;
+  outline: none;
+}
+
+.supported-format-detail-card {
+  display: grid;
+  gap: 12px;
+  border: 1px solid rgba(228, 179, 99, 0.12);
+  border-radius: 20px;
+  padding: 15px;
+  background:
+    radial-gradient(circle at 8% 0%, rgba(228, 179, 99, 0.08), transparent 42%),
+    rgba(0, 0, 0, 0.18);
+}
+
+.supported-format-detail-card > div {
+  display: grid;
+  gap: 5px;
+}
+
+.supported-format-detail-card b {
+  color: #f8e8c6;
+  font-size: 1.04rem;
+}
+
+.supported-format-detail-card small,
+.supported-format-detail-card span {
+  color: rgba(239, 247, 232, 0.58);
+  line-height: 1.55;
+}
+
+.supported-format-modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.supported-format-modal-actions button {
+  border: 1px solid rgba(228, 179, 99, 0.18);
+  border-radius: 999px;
+  padding: 10px 14px;
+  color: #071009;
+  background: #e4b363;
+  font-weight: 950;
+}
+
+.supported-format-modal-actions .ghost-button {
+  color: #f8e8c6;
+  background: rgba(228, 179, 99, 0.08);
+}
+
 .tool-chip-list {
   display: flex;
   flex-wrap: wrap;
@@ -1668,6 +1862,21 @@ h2 {
   right: 34px;
   z-index: 95;
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.34);
+}
+
+.event-panel-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.filter-panel-head .event-panel-head-actions button {
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.24);
+}
+
+.filter-panel-head .event-panel-head-actions .ghost-button {
+  color: #f8e8c6;
+  background: rgba(228, 179, 99, 0.08);
 }
 
 .filter-panel-foot .ghost-button {
@@ -2603,6 +2812,23 @@ h2 {
   backdrop-filter: blur(18px);
 }
 
+.unknown-dock.ui-icon-button {
+  width: auto;
+  min-width: 58px;
+  height: 44px;
+  padding: 9px 12px;
+}
+
+.unknown-dock.ui-icon-button .ui-icon-button-image {
+  width: 22px;
+  height: 22px;
+}
+
+.unknown-dock.ui-icon-button .ui-icon-button-tooltip {
+  color: #f4f8ff;
+  font-size: 0.74rem;
+}
+
 .today-memory-dock {
   position: absolute;
   left: clamp(20px, 4vw, 48px);
@@ -3053,6 +3279,36 @@ h2 {
     inset 0 0 30px rgba(255, 225, 163, 0.06);
 }
 
+.timeline-meta .ui-icon-button,
+.timeline-meta .timeline-back-action.ui-icon-button {
+  display: grid;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  place-items: center;
+  padding: 0;
+}
+
+.timeline-meta .event-add-toggle.ui-icon-button {
+  width: 46px;
+  min-width: 46px;
+}
+
+.timeline-meta .ui-icon-button .ui-icon-button-image {
+  width: 21px;
+  height: 21px;
+}
+
+.timeline-meta .event-add-toggle.ui-icon-button .ui-icon-button-image {
+  width: 23px;
+  height: 23px;
+}
+
+.timeline-meta .timeline-back-action.ui-icon-button .ui-icon-button-image {
+  width: 20px;
+  height: 20px;
+}
+
 .life-view-switch {
   position: relative;
   display: inline-flex;
@@ -3134,6 +3390,12 @@ h2 {
 
 .timeline-meta span {
   color: rgba(239, 247, 232, 0.88);
+  font-weight: 900;
+}
+
+.timeline-meta .ui-icon-button .ui-icon-button-tooltip {
+  color: #fff3d4;
+  font-size: 0.74rem;
   font-weight: 900;
 }
 
@@ -4174,6 +4436,32 @@ h2 {
   margin: 0;
   color: rgba(239, 247, 232, 0.54);
   font-size: 0.78rem;
+}
+
+.life-map-milestone-modal .panel-close {
+  display: inline-grid;
+  place-items: center;
+  min-width: 34px;
+  height: 34px;
+  border: 1px solid rgba(228, 179, 99, 0.16);
+  border-radius: 999px;
+  padding: 0;
+  color: rgba(248, 232, 198, 0.82);
+  background:
+    radial-gradient(circle at 50% 50%, rgba(228, 179, 99, 0.12), transparent 66%),
+    rgba(7, 12, 11, 0.72);
+  box-shadow: 0 0 22px rgba(228, 179, 99, 0.06);
+  font-size: 1rem;
+  font-weight: 950;
+  line-height: 1;
+}
+
+.life-map-milestone-modal .panel-close:hover {
+  border-color: rgba(228, 179, 99, 0.34);
+  color: #ffe1a3;
+  background:
+    radial-gradient(circle at 50% 50%, rgba(228, 179, 99, 0.2), transparent 70%),
+    rgba(18, 16, 10, 0.86);
 }
 
 .life-map-options-modal {
@@ -7009,6 +7297,17 @@ h2 {
     0 0 42px rgba(228, 179, 99, 0.28),
     inset 0 0 22px rgba(255, 244, 199, 0.16);
   transform: translateY(-2px);
+}
+
+.day-detail-back-floating.ui-icon-button {
+  width: 42px;
+  min-width: 42px;
+  height: 42px;
+}
+
+.day-detail-back-floating.ui-icon-button .ui-icon-button-image {
+  width: 20px;
+  height: 20px;
 }
 
 .day-detail-header {

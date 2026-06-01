@@ -531,7 +531,6 @@ type LifeEvent = {
   createdAt: string;
 };
 
-const DEFAULT_SCAN_PATH = "C:\\Users\\jun\\Desktop";
 const DRILL_DURATION_MS = 360;
 const DIARY_PENDING_EXCERPT = "Diary analysis pending.";
 const LIFE_PROFILE_STORAGE_KEY = "lifeline-profile";
@@ -766,7 +765,7 @@ const IMPORT_GUIDES: Record<string, ImportGuide> = {
     title: "사진 가져오는 법",
     summary: "사진 파일의 파일명, EXIF 촬영일, 수정일 등을 기준으로 날짜를 잡습니다.",
     steps: [
-      "사진이 들어있는 폴더를 메인 경로 설정에서 스캔하거나, 여기서 파일 추가로 직접 선택합니다.",
+      "사진이 들어있는 폴더를 메인 기록 추가에서 스캔하거나, 여기서 파일 추가로 직접 선택합니다.",
       "카카오톡/아이폰/카메라 사진처럼 파일명에 날짜가 있으면 우선 사용합니다.",
       "파일명에 날짜가 없으면 가능한 경우 EXIF 촬영일을 확인합니다."
     ],
@@ -777,7 +776,7 @@ const IMPORT_GUIDES: Record<string, ImportGuide> = {
     title: "영상 가져오는 법",
     summary: "영상 파일명 또는 가능한 메타데이터로 날짜를 잡고, 상세 화면에서 재생/원본 열기를 제공합니다.",
     steps: [
-      "영상이 있는 폴더를 메인 경로 설정에서 스캔하거나, 여기서 파일 추가로 직접 선택합니다.",
+      "영상이 있는 폴더를 메인 기록 추가에서 스캔하거나, 여기서 파일 추가로 직접 선택합니다.",
       "파일명에 날짜가 있으면 가장 안정적으로 분류됩니다.",
       "브라우저에서 바로 재생이 어려운 형식은 원본 열기로 확인합니다."
     ],
@@ -914,6 +913,15 @@ const RECORD_ICON_REGISTRY: Record<
   unknown: { label: "미확인", glyph: "?" }
 };
 
+const BUTTON_ICON_PATHS = {
+  addRecord: "/icons/button-add-record.png",
+  back: "/icons/button-back.png",
+  filter: "/icons/button-filter.png",
+  importantDay: "/icons/button-important-day.png",
+  stats: "/icons/button-stats.png",
+  unknownFile: "/icons/button-unknown-file.png"
+} as const;
+
 const EMPTY_FILTER: ArchiveFilter = {
   kind: "all",
   detailTarget: "",
@@ -973,7 +981,7 @@ const HELP_TOUR_STEPS: HelpTourStep[] = [
   {
     id: "path",
     targetId: "path-settings",
-    title: "경로 설정",
+    title: "기록 추가",
     body: "사진, 일기, 채팅, 캘린더 같은 기록 파일을 가져올 위치를 설정하고 LifeLine에 반영합니다."
   },
   {
@@ -1001,7 +1009,7 @@ function App() {
   const [introState, setIntroState] = useState<AppIntroState>(() =>
     loadLifeProfile() ? (loadAppSettings().showIntroOnLaunch ? "intro" : "ready") : "setup"
   );
-  const [scanPath, setScanPath] = useState(DEFAULT_SCAN_PATH);
+  const [scanPath, setScanPath] = useState("");
   const [items, setItems] = useState<ArchiveItem[]>([]);
   const [scannedFolders, setScannedFolders] = useState<string[]>([]);
   const [mode, setMode] = useState<TimelineMode>("year");
@@ -1218,7 +1226,6 @@ function App() {
         const dedupedItems = dedupeArchiveItems(state.items);
         setItems(dedupedItems);
         setScannedFolders(state.folders);
-        if (state.folders[0]) setScanPath(state.folders[0]);
         if (state.items.length !== dedupedItems.length) {
           persistArchiveState(state.folders, dedupedItems);
         }
@@ -1791,7 +1798,7 @@ function App() {
 
     setProfile(null);
     setIntroState("setup");
-    setScanPath(DEFAULT_SCAN_PATH);
+    setScanPath("");
     setItems([]);
     setScannedFolders([]);
     setMode("year");
@@ -2078,6 +2085,16 @@ function App() {
     }
   }
 
+  function togglePathPanel() {
+    setIsPathPanelOpen((isOpen) => {
+      if (!isOpen) {
+        setScanPath("");
+      }
+
+      return !isOpen;
+    });
+  }
+
   async function applyScanPath() {
     const trimmedPath = scanPath.trim();
     const normalizedPath = normalizeFolderPath(trimmedPath);
@@ -2145,6 +2162,7 @@ function App() {
       setSelectedPoint(null);
       setBackDestination(null);
       setScanProgress(null);
+      setScanPath("");
       setIsPathPanelOpen(false);
       showTemporaryStatus(
         addedCount === 0
@@ -3066,15 +3084,17 @@ function App() {
         <div className="path-control" ref={pathControlRef} data-tour-id="path-settings">
           <button
             type="button"
-            className="path-toggle"
-            onClick={() => setIsPathPanelOpen((isOpen) => !isOpen)}
+            className="path-toggle ui-icon-button"
+            onClick={togglePathPanel}
+            aria-label="기록 추가"
+            title="기록 추가"
           >
-            <span>경로 설정</span>
+            <ButtonIcon src={BUTTON_ICON_PATHS.addRecord} label="기록 추가" />
           </button>
 
           {isPathPanelOpen ? (
             <div className="path-panel">
-              <label htmlFor="scan-path">기록 폴더</label>
+              <label htmlFor="scan-path">추가할 기록 폴더</label>
               <div className="path-picker-row">
                 <input
                   id="scan-path"
@@ -3182,10 +3202,14 @@ function App() {
         <EventPanel
           scope={mode === "year" ? "major" : "minor"}
           categories={eventCategories}
+          events={displayLifeEvents}
           onAdd={(event) => {
             addLifeEvent(event);
             setIsEventPanelOpen(false);
           }}
+          onAddBookmarkCategory={addBookmarkCategory}
+          onUpdateBookmarkCategory={updateBookmarkCategory}
+          onRemoveBookmarkCategory={removeBookmarkCategory}
           onClose={() => setIsEventPanelOpen(false)}
         />
       ) : null}
@@ -3200,13 +3224,8 @@ function App() {
           recordTags={recordTags}
           removedRecords={removedRecords}
           directImports={directImports}
-          eventCategories={eventCategories}
-          events={displayLifeEvents}
           onClose={() => setIsSettingsOpen(false)}
           onSettingsChange={(partialSettings) => setSettings((currentSettings) => ({ ...currentSettings, ...partialSettings }))}
-          onAddBookmarkCategory={addBookmarkCategory}
-          onUpdateBookmarkCategory={updateBookmarkCategory}
-          onRemoveBookmarkCategory={removeBookmarkCategory}
           onExportBackup={exportBackup}
           onImportBackup={importBackup}
           onImportCalendarIcs={importCalendarIcs}
@@ -3313,27 +3332,34 @@ function App() {
               </div>
               <button
                 type="button"
-                className="view-toggle"
+                className="view-toggle ui-icon-button"
                 data-tour-id="filter-button"
                 onClick={() => setIsFilterOpen(true)}
+                aria-label="필터"
+                title="필터"
               >
-                필터{activeFilterCount > 0 ? ` ${activeFilterCount}` : ""}
+                <ButtonIcon src={BUTTON_ICON_PATHS.filter} label="필터" />
+                {activeFilterCount > 0 ? <b className="ui-icon-button-badge">{activeFilterCount}</b> : null}
               </button>
               <button
                 type="button"
-                className="view-toggle"
+                className="view-toggle ui-icon-button"
                 data-tour-id="stats-button"
                 onClick={() => setIsStatsOpen(true)}
+                aria-label="흔적"
+                title="흔적"
               >
-                흔적
+                <ButtonIcon src={BUTTON_ICON_PATHS.stats} label="흔적" />
               </button>
               <button
                 type="button"
-                className="view-toggle event-add-toggle"
+                className="view-toggle event-add-toggle ui-icon-button"
                 data-tour-id="event-add-button"
                 onClick={() => setIsEventPanelOpen(true)}
+                aria-label="중요한 날 추가"
+                title="중요한 날 추가"
               >
-                중요한 날 추가
+                <ButtonIcon src={BUTTON_ICON_PATHS.importantDay} label="중요한 날 추가" />
               </button>
               {mode === "day" ? (
                 <button
@@ -3345,8 +3371,8 @@ function App() {
                 </button>
               ) : null}
               {mode !== "year" || selectedPoint ? (
-                <button type="button" className="view-toggle timeline-back-action" onClick={goBack} aria-label="뒤로" title="뒤로">
-                  ←
+                <button type="button" className="view-toggle timeline-back-action ui-icon-button" onClick={goBack} aria-label="뒤로" title="뒤로">
+                  <ButtonIcon src={BUTTON_ICON_PATHS.back} label="뒤로" />
                 </button>
               ) : null}
             </div>
@@ -4444,8 +4470,8 @@ function LifeMapMilestoneManager({
 
 function UnknownDock({ items, onOpen }: { items: ArchiveItem[]; onOpen: () => void }) {
   return (
-    <button type="button" className="unknown-dock" onClick={onOpen}>
-      <span>미확인 파일</span>
+    <button type="button" className="unknown-dock ui-icon-button" onClick={onOpen} aria-label="미확인 파일" title="미확인 파일">
+      <ButtonIcon src={BUTTON_ICON_PATHS.unknownFile} label="미확인 파일" />
       <strong>{items.length.toLocaleString()}</strong>
     </button>
   );
@@ -5072,13 +5098,8 @@ function SettingsPanel({
   recordTags,
   removedRecords,
   directImports,
-  eventCategories,
-  events,
   onClose,
   onSettingsChange,
-  onAddBookmarkCategory,
-  onUpdateBookmarkCategory,
-  onRemoveBookmarkCategory,
   onExportBackup,
   onImportBackup,
   onImportCalendarIcs,
@@ -5101,13 +5122,8 @@ function SettingsPanel({
   recordTags: RecordTagMap;
   removedRecords: RemovedRecordBatch[];
   directImports: DirectImportRecord[];
-  eventCategories: BookmarkCategory[];
-  events: LifeEvent[];
   onClose: () => void;
   onSettingsChange: (settings: Partial<AppSettings>) => void;
-  onAddBookmarkCategory: (name: string, color: string) => void;
-  onUpdateBookmarkCategory: (id: string, updates: Pick<BookmarkCategory, "name" | "color">) => void;
-  onRemoveBookmarkCategory: (id: string) => void;
   onExportBackup: () => void;
   onImportBackup: () => void;
   onImportCalendarIcs: () => void;
@@ -5124,6 +5140,7 @@ function SettingsPanel({
 }) {
   const [diaryPatternText, setDiaryPatternText] = useState(settings.diaryPatterns.join("\n"));
   const [activeGuideId, setActiveGuideId] = useState<string | null>(null);
+  const [isSupportedFormatsOpen, setIsSupportedFormatsOpen] = useState(false);
   const [editingShortcut, setEditingShortcut] = useState<KeyboardShortcutAction | null>(null);
   const [shortcutMessage, setShortcutMessage] = useState("");
   const activeGuide = activeGuideId ? IMPORT_GUIDES[activeGuideId] : null;
@@ -5474,14 +5491,6 @@ function SettingsPanel({
                     </div>
                   </section>
 
-                  <BookmarkCategorySettings
-                    categories={eventCategories}
-                    events={events}
-                    onAdd={onAddBookmarkCategory}
-                    onUpdate={onUpdateBookmarkCategory}
-                    onRemove={onRemoveBookmarkCategory}
-                  />
-
                   <section className="tool-card tool-card-wide">
                     <strong>스캔 로그</strong>
                     <p>최근 스캔에서 인식/미확인/실패한 파일입니다. 현재 {items.length.toLocaleString()}개 기록, {scannedFolders.length.toLocaleString()}개 폴더가 적용 중입니다.</p>
@@ -5507,76 +5516,31 @@ function SettingsPanel({
           <SettingsSection
             title="지원 형식 / 파일 직접 추가"
             description="형식별 파일 추가와 최신화 상태"
-            render={() => {
-              const importFreshness = buildImportFreshness(items, directImports);
-              const directImportFreshness = importFreshness.find((entry) => entry.id === "direct") ?? null;
-
-              return (
-                <section className="tool-card tool-card-wide">
-                  <strong>지원 형식 / 파일 직접 추가</strong>
-                  <p>파일을 직접 추가하고, 각 종류별로 어디까지 넣었는지도 함께 확인합니다.</p>
-                  <div className="supported-format-list">
-                    <article>
-                      <div>
-                        <b>네이버 캘린더</b>
-                        <small>.ics 일정 백업 파일을 날짜별 일정 기록으로 추가합니다.</small>
-                        <span>ICS</span>
-                        <FormatFreshnessInfo
-                          entry={importFreshness.find((entry) => entry.id === "calendar") ?? null}
-                          mutedIds={settings.freshnessHintMutedIds}
-                          onToggleHint={(id) => toggleFreshnessHint(settings, onSettingsChange, id)}
-                        />
-                      </div>
-                      <div className="supported-format-actions">
-                        <button type="button" onClick={onImportCalendarIcs}>파일 추가</button>
-                        <button type="button" onClick={() => setActiveGuideId("calendar")}>가져오는 법</button>
-                      </div>
-                    </article>
-                    <article>
-                      <div>
-                        <b>파일 직접 추가</b>
-                        <small>지원 형식 화면에서 직접 추가한 파일들의 최신화 상태입니다.</small>
-                        <span>DIRECT</span>
-                        <FormatFreshnessInfo
-                          entry={directImportFreshness}
-                          mutedIds={settings.freshnessHintMutedIds}
-                          onToggleHint={(id) => toggleFreshnessHint(settings, onSettingsChange, id)}
-                        />
-                      </div>
-                    </article>
-                    {SUPPORTED_FILE_FORMATS.map((format) => {
-                      const freshness = importFreshness.find((entry) => entry.id === format.id) ?? null;
-
-                      return (
-                        <article key={format.id}>
-                          <div>
-                            <b>{format.title}</b>
-                            <small>{format.description}</small>
-                            <span>{format.extensions.map((extension) => extension.toUpperCase()).join(" · ")}</span>
-                            <FormatFreshnessInfo
-                              entry={freshness}
-                              mutedIds={settings.freshnessHintMutedIds}
-                              onToggleHint={(id) => toggleFreshnessHint(settings, onSettingsChange, id)}
-                            />
-                          </div>
-                          <div className="supported-format-actions">
-                            <button type="button" onClick={() => onImportSupportedFiles(format)}>파일 추가</button>
-                            {format.allowDirectory ? (
-                              <button type="button" onClick={() => onImportSupportedFiles(format, "directory")}>폴더 추가</button>
-                            ) : null}
-                            {IMPORT_GUIDES[format.id] ? (
-                              <button type="button" onClick={() => setActiveGuideId(format.id)}>가져오는 법</button>
-                            ) : null}
-                          </div>
-                        </article>
-                      );
-                    })}
-                  </div>
-                </section>
-              );
-            }}
+            render={() => (
+              <section className="tool-card tool-card-wide supported-format-launch-card">
+                <strong>지원 형식 / 파일 직접 추가</strong>
+                <p>목록은 별도 창에서 필요한 형식만 골라 확인합니다. 최신화 날짜와 가져오는 법도 그 안에서 볼 수 있습니다.</p>
+                <div className="tool-actions">
+                  <button type="button" onClick={() => setIsSupportedFormatsOpen(true)}>
+                    지원 형식 열기
+                  </button>
+                </div>
+              </section>
+            )}
           />
         </div>
+        {isSupportedFormatsOpen ? (
+          <SupportedFormatsModal
+            settings={settings}
+            items={items}
+            directImports={directImports}
+            onClose={() => setIsSupportedFormatsOpen(false)}
+            onToggleHint={(id) => toggleFreshnessHint(settings, onSettingsChange, id)}
+            onImportCalendarIcs={onImportCalendarIcs}
+            onImportSupportedFiles={onImportSupportedFiles}
+            onOpenGuide={setActiveGuideId}
+          />
+        ) : null}
         {activeGuide ? (
           <ImportGuideModal guide={activeGuide} onClose={() => setActiveGuideId(null)} />
         ) : null}
@@ -5615,6 +5579,104 @@ function SettingsSection({
       </summary>
       {hasOpened ? <div className="settings-accordion-body">{render()}</div> : null}
     </details>
+  );
+}
+
+function SupportedFormatsModal({
+  settings,
+  items,
+  directImports,
+  onClose,
+  onToggleHint,
+  onImportCalendarIcs,
+  onImportSupportedFiles,
+  onOpenGuide
+}: {
+  settings: AppSettings;
+  items: ArchiveItem[];
+  directImports: DirectImportRecord[];
+  onClose: () => void;
+  onToggleHint: (id: string) => void;
+  onImportCalendarIcs: () => void;
+  onImportSupportedFiles: (format: SupportedFileFormat, mode?: "file" | "directory") => void;
+  onOpenGuide: (id: string) => void;
+}) {
+  const [selectedId, setSelectedId] = useState("photo");
+  const importFreshness = useMemo(() => buildImportFreshness(items, directImports), [directImports, items]);
+  const selectedFormat = getSupportedFormatById(selectedId);
+  const selectedFreshness = importFreshness.find((entry) => entry.id === selectedId) ?? null;
+  const selectedGuide = IMPORT_GUIDES[selectedId];
+
+  return createPortal(
+    <div className="import-guide-backdrop" onPointerDown={onClose}>
+      <section
+        className="import-guide-modal supported-format-modal"
+        aria-label="지원 형식 / 파일 직접 추가"
+        onPointerDown={(event) => event.stopPropagation()}
+      >
+        <div className="import-guide-head">
+          <div>
+            <p className="kicker">IMPORT</p>
+            <h3>지원 형식 / 파일 직접 추가</h3>
+            <p>필요한 기록 형식을 하나씩 골라 추가하고, 지금까지 넣은 기록 범위를 확인합니다.</p>
+          </div>
+          <button type="button" onClick={onClose}>닫기</button>
+        </div>
+
+        <label className="supported-format-picker">
+          <span>기록 형식 선택</span>
+          <select value={selectedId} onChange={(event) => setSelectedId(event.target.value)}>
+            <option value="calendar">네이버 캘린더</option>
+            <option value="direct">파일 직접 추가 기록</option>
+            {SUPPORTED_FILE_FORMATS.map((format) => (
+              <option key={format.id} value={format.id}>
+                {format.title}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <article className="supported-format-detail-card">
+          <div>
+            <b>{selectedFormat?.title ?? (selectedId === "calendar" ? "네이버 캘린더" : "파일 직접 추가 기록")}</b>
+            <small>
+              {selectedFormat?.description
+                ?? (selectedId === "calendar"
+                  ? ".ics 일정 백업 파일을 날짜별 일정 기록으로 추가합니다."
+                  : "직접 추가한 파일 묶음의 최신화 상태를 확인합니다.")}
+            </small>
+            <span>
+              {selectedFormat
+                ? selectedFormat.extensions.map((extension) => extension.toUpperCase()).join(" · ")
+                : selectedId === "calendar" ? "ICS" : "DIRECT"}
+            </span>
+          </div>
+          <FormatFreshnessInfo
+            entry={selectedFreshness}
+            mutedIds={settings.freshnessHintMutedIds}
+            onToggleHint={onToggleHint}
+          />
+        </article>
+
+        <div className="supported-format-modal-actions">
+          {selectedId === "calendar" ? (
+            <button type="button" onClick={onImportCalendarIcs}>파일 추가</button>
+          ) : null}
+          {selectedFormat ? (
+            <>
+              <button type="button" onClick={() => onImportSupportedFiles(selectedFormat)}>파일 추가</button>
+              {selectedFormat.allowDirectory ? (
+                <button type="button" onClick={() => onImportSupportedFiles(selectedFormat, "directory")}>폴더 추가</button>
+              ) : null}
+            </>
+          ) : null}
+          {selectedGuide ? (
+            <button type="button" className="ghost-button" onClick={() => onOpenGuide(selectedId)}>가져오는 법</button>
+          ) : null}
+        </div>
+      </section>
+    </div>,
+    document.body
   );
 }
 
@@ -5880,18 +5942,27 @@ function BookmarkCategorySelect({
 function EventPanel({
   scope,
   categories,
+  events,
   onAdd,
+  onAddBookmarkCategory,
+  onUpdateBookmarkCategory,
+  onRemoveBookmarkCategory,
   onClose
 }: {
   scope: LifeEventScope;
   categories: BookmarkCategory[];
+  events: LifeEvent[];
   onAdd: (event: Omit<LifeEvent, "id" | "createdAt">) => void;
+  onAddBookmarkCategory: (name: string, color: string) => void;
+  onUpdateBookmarkCategory: (id: string, updates: Pick<BookmarkCategory, "name" | "color">) => void;
+  onRemoveBookmarkCategory: (id: string) => void;
   onClose: () => void;
 }) {
   const [date, setDate] = useState(toDateInputValue(new Date()));
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [categoryId, setCategoryId] = useState(DEFAULT_BOOKMARK_CATEGORY_ID);
+  const [isCategorySettingsOpen, setIsCategorySettingsOpen] = useState(false);
   const [error, setError] = useState("");
 
   function submitEvent(event: FormEvent<HTMLFormElement>) {
@@ -5921,8 +5992,8 @@ function EventPanel({
   const scopeTitle = scope === "major" ? "큰 북마크" : "작은 북마크";
   const scopeDescription =
     scope === "major"
-      ? "연도 화면에서 추가하는 큰 북마크는 연도, 월, 일 시간선에 모두 표시됩니다."
-      : "월/일 화면에서 추가하는 작은 북마크는 월, 일 시간선에만 표시됩니다.";
+      ? "연도 화면의 큰 북마크는 연도부터 월, 일 화면까지 이어져 보입니다."
+      : "작은 북마크는 지금 보고 있는 월/일 흐름 안에서만 조용히 표시됩니다.";
 
   return (
     <div className="filter-backdrop" onPointerDown={onClose}>
@@ -5934,9 +6005,14 @@ function EventPanel({
             <p>파일 기록이 없어도, 기억하고 싶은 날을 시간선에 남깁니다.</p>
             <small className="event-scope-note">{scopeTitle} · {scopeDescription}</small>
           </div>
-          <button type="button" onClick={onClose}>
-            닫기
-          </button>
+          <div className="event-panel-head-actions">
+            <button type="button" className="ghost-button" onClick={() => setIsCategorySettingsOpen((isOpen) => !isOpen)}>
+              유형 설정
+            </button>
+            <button type="button" onClick={onClose}>
+              닫기
+            </button>
+          </div>
         </div>
 
         <form className="event-panel-form" onSubmit={submitEvent}>
@@ -5967,6 +6043,15 @@ function EventPanel({
             </div>
           </div>
         </form>
+        {isCategorySettingsOpen ? (
+          <BookmarkCategorySettings
+            categories={categories}
+            events={events}
+            onAdd={onAddBookmarkCategory}
+            onUpdate={onUpdateBookmarkCategory}
+            onRemove={onRemoveBookmarkCategory}
+          />
+        ) : null}
       </section>
     </div>
   );
@@ -6556,8 +6641,8 @@ function DayDetail({
           &rarr;
         </button>
       </div>
-      <button type="button" className="day-detail-back-floating" onClick={onBack} aria-label="뒤로" title="뒤로">
-        ←
+      <button type="button" className="day-detail-back-floating ui-icon-button" onClick={onBack} aria-label="뒤로" title="뒤로">
+        <ButtonIcon src={BUTTON_ICON_PATHS.back} label="뒤로" />
       </button>
 
       <section className="day-detail">
@@ -7174,6 +7259,31 @@ function DayDiarySection({
         })}
       </div>
     </section>
+  );
+}
+
+function ButtonIcon({ src, label }: { src: string; label: string }) {
+  const [isMissing, setIsMissing] = useState(false);
+
+  return (
+    <>
+      {isMissing ? (
+        <span className="ui-icon-button-fallback" aria-hidden="true">
+          {label}
+        </span>
+      ) : (
+        <img
+          className="ui-icon-button-image"
+          src={src}
+          alt=""
+          aria-hidden="true"
+          onError={() => setIsMissing(true)}
+        />
+      )}
+      <span className="ui-icon-button-tooltip" aria-hidden="true">
+        {label}
+      </span>
+    </>
   );
 }
 
@@ -10994,7 +11104,7 @@ function getPointDescription(point: TimelinePoint) {
 
 function renderModeLabel(mode: TimelineMode, year: string | null, month: string | null) {
   if (mode === "year") return "전체 연도";
-  if (mode === "month") return `${year}년의 월`;
+  if (mode === "month") return year ? `${year}년` : "연도";
   return `${year}년 ${Number(month)}월`;
 }
 
