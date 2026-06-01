@@ -976,6 +976,12 @@ const HELP_TOUR_STEPS: HelpTourStep[] = [
     targetId: "timeline-area",
     title: "점과 빛의 의미",
     body: "밝은 금빛 점은 기록이 많이 남아 있는 시기, 흐린 점은 조용한 시기를 뜻합니다. 작은 색 점과 glow는 기록 종류와 밀도를 은은하게 보여줍니다."
+  },
+  {
+    id: "today",
+    targetId: "today-memory",
+    title: "오늘의 기억",
+    body: "오늘과 같은 날짜에 남아 있던 지난 기록을 조용히 꺼내봅니다."
   }
 ];
 
@@ -4541,7 +4547,7 @@ function UnknownFileClassifier({
 
 function TodayMemoryDock({ count, onOpen }: { count: number; onOpen: () => void }) {
   return (
-    <button type="button" className="today-memory-dock" onClick={onOpen}>
+    <button type="button" className="today-memory-dock" data-tour-id="today-memory" onClick={onOpen}>
       <span>오늘의 기억</span>
       <strong>{count.toLocaleString()}</strong>
     </button>
@@ -7511,31 +7517,42 @@ function CalendarView({
 }
 
 function HelpTour({ steps, onClose }: { steps: HelpTourStep[]; onClose: () => void }) {
-  const [activeIndex, setActiveIndex] = useState(0);
-  const [targetRect, setTargetRect] = useState<DOMRect | null>(null);
   const [viewport, setViewport] = useState(() => ({
     width: typeof window === "undefined" ? 1200 : window.innerWidth,
     height: typeof window === "undefined" ? 800 : window.innerHeight
   }));
-  const activeStep = steps[Math.min(activeIndex, steps.length - 1)];
+  const [targets, setTargets] = useState<Array<{ step: HelpTourStep; rect: DOMRect }>>([]);
 
   useEffect(() => {
-    function updateTargetRect() {
+    function updateTargets() {
       if (typeof window === "undefined") return;
-      const target = document.querySelector<HTMLElement>(`[data-tour-id="${activeStep.targetId}"]`);
-      setViewport({ width: window.innerWidth, height: window.innerHeight });
-      setTargetRect(target ? target.getBoundingClientRect() : null);
+      const nextViewport = { width: window.innerWidth, height: window.innerHeight };
+      setViewport(nextViewport);
+      setTargets(
+        steps
+          .map((step) => {
+            const target = document.querySelector<HTMLElement>(`[data-tour-id="${step.targetId}"]`);
+            if (!target) return null;
+            const rect = target.getBoundingClientRect();
+            if (rect.width <= 0 || rect.height <= 0 || rect.bottom < 0 || rect.top > nextViewport.height || rect.right < 0 || rect.left > nextViewport.width) {
+              return null;
+            }
+            return { step, rect };
+          })
+          .filter((target): target is { step: HelpTourStep; rect: DOMRect } => Boolean(target))
+          .slice(0, nextViewport.width < 900 ? 6 : 10)
+      );
     }
 
-    updateTargetRect();
-    window.addEventListener("resize", updateTargetRect);
-    window.addEventListener("scroll", updateTargetRect, true);
+    updateTargets();
+    window.addEventListener("resize", updateTargets);
+    window.addEventListener("scroll", updateTargets, true);
 
     return () => {
-      window.removeEventListener("resize", updateTargetRect);
-      window.removeEventListener("scroll", updateTargetRect, true);
+      window.removeEventListener("resize", updateTargets);
+      window.removeEventListener("scroll", updateTargets, true);
     };
-  }, [activeStep.targetId]);
+  }, [steps]);
 
   useEffect(() => {
     function closeOnEscape(event: globalThis.KeyboardEvent) {
@@ -7548,116 +7565,98 @@ function HelpTour({ steps, onClose }: { steps: HelpTourStep[]; onClose: () => vo
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [onClose]);
 
-  const panelPosition = getHelpTourPanelPosition(targetRect, viewport.width, viewport.height);
-  const linePoints = getHelpTourLinePoints(targetRect, panelPosition);
-
-  function goToStep(offset: number) {
-    setActiveIndex((currentIndex) => Math.max(0, Math.min(steps.length - 1, currentIndex + offset)));
-  }
-
   return createPortal(
-    <div className="help-tour-layer" role="dialog" aria-modal="true" aria-label="LifeLine 가이드">
-      {targetRect ? (
-        <div
-          className="help-tour-spotlight"
-          style={{
-            left: `${Math.max(12, targetRect.left - 10)}px`,
-            top: `${Math.max(12, targetRect.top - 10)}px`,
-            width: `${targetRect.width + 20}px`,
-            height: `${targetRect.height + 20}px`
-          }}
-        />
-      ) : (
-        <div className="help-tour-dim" />
-      )}
-
-      {linePoints ? (
-        <svg className="help-tour-line" viewBox={`0 0 ${viewport.width} ${viewport.height}`} aria-hidden="true">
-          <path d={`M ${linePoints.x1} ${linePoints.y1} C ${(linePoints.x1 + linePoints.x2) / 2} ${linePoints.y1}, ${(linePoints.x1 + linePoints.x2) / 2} ${linePoints.y2}, ${linePoints.x2} ${linePoints.y2}`} />
-        </svg>
-      ) : null}
-
-      <section
-        className="help-tour-card"
-        style={{
-          left: `${panelPosition.left}px`,
-          top: `${panelPosition.top}px`,
-          width: `${panelPosition.width}px`
-        }}
-      >
-        <span className="help-tour-step-count">{activeIndex + 1} / {steps.length}</span>
-        <h3>{activeStep.title}</h3>
-        <p>{activeStep.body}</p>
-        <div className="help-tour-actions">
-          <button type="button" onClick={() => goToStep(-1)} disabled={activeIndex === 0}>
-            이전
-          </button>
-          {activeIndex < steps.length - 1 ? (
-            <button type="button" onClick={() => goToStep(1)}>
-              다음
-            </button>
-          ) : (
-            <button type="button" onClick={onClose}>
-              종료
-            </button>
-          )}
-          <button type="button" className="ghost-button" onClick={onClose}>
-            닫기
-          </button>
-        </div>
-      </section>
+    <div className="help-tour-layer help-guide-layer" role="dialog" aria-modal="true" aria-label="LifeLine 전체 가이드" onMouseDown={(event) => {
+      if (event.target instanceof HTMLElement && event.target.classList.contains("help-guide-dim")) onClose();
+    }}>
+      <div className="help-guide-dim" />
+      <svg className="help-tour-line help-guide-lines" viewBox={`0 0 ${viewport.width} ${viewport.height}`} aria-hidden="true">
+        {targets.map((target, index) => {
+          const labelPosition = getHelpGuideLabelPosition(target.step, target.rect, viewport, index);
+          const linePoints = getHelpGuideLinePoints(target.rect, labelPosition);
+          return (
+            <path
+              d={`M ${linePoints.x1} ${linePoints.y1} C ${(linePoints.x1 + linePoints.x2) / 2} ${linePoints.y1}, ${(linePoints.x1 + linePoints.x2) / 2} ${linePoints.y2}, ${linePoints.x2} ${linePoints.y2}`}
+              key={`${target.step.id}-line`}
+            />
+          );
+        })}
+      </svg>
+      {targets.map((target, index) => {
+        const labelPosition = getHelpGuideLabelPosition(target.step, target.rect, viewport, index);
+        return (
+          <article
+            className="help-guide-card"
+            key={target.step.id}
+            style={{
+              left: `${labelPosition.left}px`,
+              top: `${labelPosition.top}px`,
+              width: `${labelPosition.width}px`
+            }}
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <h3>{target.step.title}</h3>
+            <p>{target.step.body}</p>
+          </article>
+        );
+      })}
+      <button type="button" className="help-guide-close" onClick={onClose}>
+        닫기
+      </button>
     </div>,
     document.body
   );
 }
 
-function getHelpTourPanelPosition(targetRect: DOMRect | null, viewportWidth: number, viewportHeight: number) {
-  const margin = 22;
-  const width = Math.min(360, Math.max(280, viewportWidth - margin * 2));
-  const heightEstimate = 230;
-
-  if (!targetRect) {
-    return {
-      left: Math.max(margin, (viewportWidth - width) / 2),
-      top: Math.max(margin, (viewportHeight - heightEstimate) / 2),
-      width
-    };
-  }
-
-  const spaceRight = viewportWidth - targetRect.right;
-  const spaceLeft = targetRect.left;
-  const preferredTop = targetRect.top + targetRect.height / 2 - heightEstimate / 2;
-  let left = targetRect.right + 30;
-
-  if (spaceRight < width + 46 && spaceLeft > width + 46) {
-    left = targetRect.left - width - 30;
-  } else if (spaceRight < width + 46) {
-    left = Math.min(Math.max(margin, targetRect.left + targetRect.width / 2 - width / 2), viewportWidth - width - margin);
-  }
+function getHelpGuideLabelPosition(
+  step: HelpTourStep,
+  targetRect: DOMRect,
+  viewport: { width: number; height: number },
+  index: number
+) {
+  const margin = 18;
+  const width = Math.min(230, Math.max(178, viewport.width - margin * 2));
+  const heightEstimate = 88;
+  const presets: Record<string, { x: number; y: number }> = {
+    intro: { x: targetRect.right + 20, y: targetRect.top + 12 },
+    "time-travel": { x: targetRect.left - 12, y: targetRect.bottom + 22 },
+    "life-map": { x: targetRect.right + 18, y: targetRect.bottom + 18 },
+    search: { x: targetRect.left - 10, y: targetRect.bottom + 18 },
+    filter: { x: targetRect.left - 10, y: targetRect.bottom + 24 },
+    stats: { x: targetRect.left - 12, y: targetRect.bottom + 78 },
+    event: { x: targetRect.left - 18, y: targetRect.bottom + 34 },
+    path: { x: targetRect.left - width - 24, y: targetRect.bottom + 18 },
+    settings: { x: targetRect.left - width - 24, y: targetRect.bottom + 72 },
+    timeline: { x: targetRect.left + targetRect.width * 0.54, y: targetRect.top - 98 },
+    today: { x: targetRect.right + 22, y: targetRect.top - 10 }
+  };
+  const fallback = {
+    x: targetRect.left + (targetRect.left > viewport.width / 2 ? -width - 24 : targetRect.width + 24),
+    y: targetRect.top + ((index % 3) - 1) * 74
+  };
+  const preferred = presets[step.id] ?? fallback;
 
   return {
-    left: Math.min(Math.max(margin, left), viewportWidth - width - margin),
-    top: Math.min(Math.max(margin, preferredTop), Math.max(margin, viewportHeight - heightEstimate - margin)),
+    left: Math.round(Math.min(Math.max(margin, preferred.x), viewport.width - width - margin)),
+    top: Math.round(Math.min(Math.max(margin, preferred.y), viewport.height - heightEstimate - margin)),
     width
   };
 }
 
-function getHelpTourLinePoints(
-  targetRect: DOMRect | null,
-  panelPosition: { left: number; top: number; width: number }
+function getHelpGuideLinePoints(
+  targetRect: DOMRect,
+  labelPosition: { left: number; top: number; width: number }
 ) {
-  if (!targetRect) return null;
-
   const targetCenterX = targetRect.left + targetRect.width / 2;
   const targetCenterY = targetRect.top + targetRect.height / 2;
-  const panelCenterX = panelPosition.left + panelPosition.width / 2;
-  const panelCenterY = panelPosition.top + 74;
+  const labelCenterX = labelPosition.left + labelPosition.width / 2;
+  const labelCenterY = labelPosition.top + 38;
 
   return {
     x1: Math.round(targetCenterX),
     y1: Math.round(targetCenterY),
-    x2: Math.round(panelCenterX),
-    y2: Math.round(panelCenterY)
+    x2: Math.round(labelCenterX),
+    y2: Math.round(labelCenterY)
   };
 }
 

@@ -457,7 +457,7 @@ h2 {
   grid-column: 3;
   justify-self: end;
   width: 178px;
-  margin-right: 52px;
+  margin-right: 124px;
 }
 
 .topbar-search-row {
@@ -4249,6 +4249,20 @@ h2 {
   pointer-events: auto;
 }
 
+.help-guide-layer {
+  pointer-events: auto;
+}
+
+.help-guide-dim {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background:
+    radial-gradient(circle at 50% 50%, rgba(228, 179, 99, 0.055), transparent 31rem),
+    rgba(3, 6, 6, 0.36);
+  backdrop-filter: blur(1.5px);
+}
+
 .help-tour-dim {
   position: absolute;
   inset: 0;
@@ -4286,13 +4300,72 @@ h2 {
   pointer-events: none;
 }
 
+.help-guide-lines {
+  z-index: 1;
+}
+
 .help-tour-line path {
   fill: none;
-  stroke: rgba(228, 179, 99, 0.52);
-  stroke-width: 1.2;
+  stroke: rgba(228, 179, 99, 0.44);
+  stroke-width: 1;
   stroke-linecap: round;
   stroke-dasharray: 6 8;
-  filter: drop-shadow(0 0 7px rgba(228, 179, 99, 0.24));
+  filter: drop-shadow(0 0 6px rgba(228, 179, 99, 0.18));
+}
+
+.help-guide-card {
+  position: absolute;
+  z-index: 2;
+  border: 1px solid rgba(228, 179, 99, 0.2);
+  border-radius: 18px;
+  padding: 11px 12px;
+  color: #f8e8c6;
+  background:
+    radial-gradient(circle at 12% 0%, rgba(228, 179, 99, 0.13), transparent 11rem),
+    rgba(8, 12, 10, 0.78);
+  box-shadow:
+    0 18px 46px rgba(0, 0, 0, 0.32),
+    inset 0 0 18px rgba(228, 179, 99, 0.035);
+  pointer-events: auto;
+}
+
+.help-guide-card h3 {
+  margin: 0 0 4px;
+  color: #fff3d5;
+  font-size: 0.86rem;
+}
+
+.help-guide-card p {
+  margin: 0;
+  color: rgba(239, 247, 232, 0.66);
+  font-size: 0.72rem;
+  font-weight: 750;
+  line-height: 1.42;
+}
+
+.help-guide-close {
+  position: absolute;
+  top: 24px;
+  right: 28px;
+  z-index: 3;
+  border: 1px solid rgba(228, 179, 99, 0.22);
+  border-radius: 999px;
+  padding: 10px 14px;
+  color: #071009;
+  background: #e4b363;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+  font-size: 0.82rem;
+  font-weight: 950;
+}
+
+@media (max-width: 900px) {
+  .help-guide-card {
+    padding: 9px 10px;
+  }
+
+  .help-guide-card p {
+    font-size: 0.68rem;
+  }
 }
 
 .help-tour-card {
@@ -8883,13 +8956,19 @@ h2 {
 }
 
 .privacy-mode .chat-message p,
-.privacy-mode .diary-text-view pre {
+.privacy-mode .diary-text-view pre,
+.privacy-mode .day-diary-entry pre,
+.privacy-mode .inline-diary-content,
+.privacy-mode .diary-fallback-note p {
   filter: blur(6px);
   user-select: none;
 }
 
 .privacy-mode .chat-message p::selection,
-.privacy-mode .diary-text-view pre::selection {
+.privacy-mode .diary-text-view pre::selection,
+.privacy-mode .day-diary-entry pre::selection,
+.privacy-mode .inline-diary-content::selection,
+.privacy-mode .diary-fallback-note p::selection {
   background: transparent;
 }
 
