@@ -3084,12 +3084,13 @@ function App() {
         <div className="path-control" ref={pathControlRef} data-tour-id="path-settings">
           <button
             type="button"
-            className="path-toggle ui-icon-button"
+            className="path-toggle path-toggle-labeled"
             onClick={togglePathPanel}
             aria-label="기록 추가"
             title="기록 추가"
           >
-            <ButtonIcon src={BUTTON_ICON_PATHS.addRecord} label="기록 추가" />
+            <img src={BUTTON_ICON_PATHS.addRecord} alt="" aria-hidden="true" />
+            <span>기록 추가</span>
           </button>
 
           {isPathPanelOpen ? (
@@ -3668,7 +3669,7 @@ function QuickSearchBox({
         if (!event.currentTarget.contains(event.relatedTarget)) onClose();
       }}
     >
-      <span className="quick-search-icon" aria-hidden="true">🔍</span>
+      <span className="quick-search-icon" aria-hidden="true" />
       <input
         value={query}
         onChange={(event) => onChange(event.target.value)}
@@ -4470,8 +4471,9 @@ function LifeMapMilestoneManager({
 
 function UnknownDock({ items, onOpen }: { items: ArchiveItem[]; onOpen: () => void }) {
   return (
-    <button type="button" className="unknown-dock ui-icon-button" onClick={onOpen} aria-label="미확인 파일" title="미확인 파일">
-      <ButtonIcon src={BUTTON_ICON_PATHS.unknownFile} label="미확인 파일" />
+    <button type="button" className="unknown-dock unknown-dock-labeled" onClick={onOpen} aria-label="미확인 파일" title="미확인 파일">
+      <img src={BUTTON_ICON_PATHS.unknownFile} alt="" aria-hidden="true" />
+      <span>미확인 파일</span>
       <strong>{items.length.toLocaleString()}</strong>
     </button>
   );
@@ -5139,11 +5141,9 @@ function SettingsPanel({
   onTestSound: (path: string, volume?: number) => void;
 }) {
   const [diaryPatternText, setDiaryPatternText] = useState(settings.diaryPatterns.join("\n"));
-  const [activeGuideId, setActiveGuideId] = useState<string | null>(null);
-  const [isSupportedFormatsOpen, setIsSupportedFormatsOpen] = useState(false);
+  const [selectedSupportedFormatId, setSelectedSupportedFormatId] = useState("photo");
   const [editingShortcut, setEditingShortcut] = useState<KeyboardShortcutAction | null>(null);
   const [shortcutMessage, setShortcutMessage] = useState("");
-  const activeGuide = activeGuideId ? IMPORT_GUIDES[activeGuideId] : null;
 
   useEffect(() => {
     setDiaryPatternText(settings.diaryPatterns.join("\n"));
@@ -5243,137 +5243,107 @@ function SettingsPanel({
 
           <SettingsSection
             title="기본 설정"
-            description="인트로, 사운드, 움직임, 일기 패턴"
+            description="인트로, 사운드, 움직임"
             defaultOpen
             render={() => (
-              <>
-                <section className="tool-card">
-                  <strong>설정</strong>
-                  <label className="tool-check">
-                    <input
-                      type="checkbox"
-                      checked={settings.soundEnabled}
-                      onChange={(event) => onSettingsChange({ soundEnabled: event.target.checked })}
-                    />
-                    효과음 켜기
-                  </label>
-                  <label>
-                    볼륨
-                    <input
-                      type="range"
-                      min="0"
-                      max="1"
-                      step="0.05"
-                      value={settings.soundVolume}
-                      onChange={(event) => onSettingsChange({ soundVolume: Number(event.target.value) })}
-                    />
-                  </label>
-                  <label className="tool-check">
-                    <input
-                      type="checkbox"
-                      checked={settings.introSoundEnabled}
-                      onChange={(event) => onSettingsChange({ introSoundEnabled: event.target.checked })}
-                    />
-                    인트로 사운드
-                  </label>
-                  <label className="tool-check">
-                    <input
-                      type="checkbox"
-                      checked={settings.hoverSoundEnabled}
-                      onChange={(event) => onSettingsChange({ hoverSoundEnabled: event.target.checked })}
-                    />
-                    Hover 잔향
-                  </label>
-                  <label className="tool-check">
-                    <input
-                      type="checkbox"
-                      checked={settings.ambientEnabled}
-                      onChange={(event) => onSettingsChange({ ambientEnabled: event.target.checked })}
-                    />
-                    생애지도 ambience
-                  </label>
-                  <label>
-                    Ambience 볼륨
-                    <input
-                      type="range"
-                      min="0"
-                      max="1"
-                      step="0.05"
-                      value={settings.ambientVolume}
-                      onChange={(event) => onSettingsChange({ ambientVolume: Number(event.target.value) })}
-                    />
-                  </label>
-                  <div className="tool-actions">
-                    <button type="button" onClick={() => onTestSound(SOUND_PATHS.timelineClick, 0.34)}>클릭음 테스트</button>
-                    <button type="button" onClick={() => onTestSound(SOUND_PATHS.timelineSelect, 0.42)}>선택음 테스트</button>
-                    <button type="button" onClick={() => onTestSound(SOUND_PATHS.timelineMove, 0.46)}>이동음 테스트</button>
-                  </div>
-                  <label className="tool-check">
-                    <input
-                      type="checkbox"
-                      checked={settings.showIntroOnLaunch}
-                      onChange={(event) => onSettingsChange({ showIntroOnLaunch: event.target.checked })}
-                    />
-                    시작할 때 인트로 보기
-                  </label>
-                  <label className="tool-check privacy-mode-toggle">
-                    <input
-                      type="checkbox"
-                      checked={settings.privacyModeEnabled}
-                      onChange={(event) => onSettingsChange({ privacyModeEnabled: event.target.checked })}
-                    />
-                    <span>
-                      개인정보 모드
-                      <small>켜면 민감한 기록을 흐리게 표시합니다.</small>
-                    </span>
-                  </label>
-                  <label>
-                    움직임 효과
-                    <select
-                      value={settings.motionLevel}
-                      onChange={(event) => onSettingsChange({ motionLevel: event.target.value as MotionLevel })}
-                    >
-                      <option value="full">Full - 빛결과 호흡감 켜기</option>
-                      <option value="reduced">Reduced - 은은하게 줄이기</option>
-                      <option value="off">Off - 반복 움직임 끄기</option>
-                    </select>
-                  </label>
-                  <div className="tool-actions">
-                    <button type="button" onClick={onReplayIntro}>인트로 다시 보기</button>
-                    <button type="button" onClick={onShowDatabasePath}>DB 위치 보기</button>
-                  </div>
-                </section>
-
-                <section className="tool-card">
-                  <strong>일기 파일명 패턴</strong>
-                  <p>TXT/PDF/JSON은 아래 패턴과 맞을 때만 일기로 분류합니다. 애매한 파일은 미확인으로 보냅니다.</p>
-                  <label>
-                    패턴 목록
-                    <textarea
-                      value={diaryPatternText}
-                      onChange={(event) => setDiaryPatternText(event.target.value)}
-                      onBlur={applyDiaryPatterns}
-                      rows={6}
-                      placeholder={"diary\njournal\nhaema\n일기\nyyyy-mm\nyy-mm-dd"}
-                    />
-                  </label>
-                  <div className="tool-actions">
-                    <button type="button" onClick={applyDiaryPatterns}>패턴 저장</button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDiaryPatternText(DEFAULT_DIARY_PATTERNS.join("\n"));
-                        onSettingsChange({ diaryPatterns: DEFAULT_DIARY_PATTERNS });
-                      }}
-                    >
-                      기본값
-                    </button>
-                  </div>
-                </section>
-              </>
+              <section className="tool-card tool-card-wide basic-settings-card">
+                <strong>설정</strong>
+                <label className="tool-check">
+                  <input
+                    type="checkbox"
+                    checked={settings.soundEnabled}
+                    onChange={(event) => onSettingsChange({ soundEnabled: event.target.checked })}
+                  />
+                  효과음 켜기
+                </label>
+                <label>
+                  볼륨
+                  <input
+                    type="range"
+                    min="0"
+                    max="1"
+                    step="0.05"
+                    value={settings.soundVolume}
+                    onChange={(event) => onSettingsChange({ soundVolume: Number(event.target.value) })}
+                  />
+                </label>
+                <label className="tool-check">
+                  <input
+                    type="checkbox"
+                    checked={settings.introSoundEnabled}
+                    onChange={(event) => onSettingsChange({ introSoundEnabled: event.target.checked })}
+                  />
+                  인트로 사운드
+                </label>
+                <label className="tool-check">
+                  <input
+                    type="checkbox"
+                    checked={settings.hoverSoundEnabled}
+                    onChange={(event) => onSettingsChange({ hoverSoundEnabled: event.target.checked })}
+                  />
+                  Hover 잔향
+                </label>
+                <label className="tool-check">
+                  <input
+                    type="checkbox"
+                    checked={settings.ambientEnabled}
+                    onChange={(event) => onSettingsChange({ ambientEnabled: event.target.checked })}
+                  />
+                  생애지도 ambience
+                </label>
+                <label>
+                  Ambience 볼륨
+                  <input
+                    type="range"
+                    min="0"
+                    max="1"
+                    step="0.05"
+                    value={settings.ambientVolume}
+                    onChange={(event) => onSettingsChange({ ambientVolume: Number(event.target.value) })}
+                  />
+                </label>
+                <div className="tool-actions">
+                  <button type="button" onClick={() => onTestSound(SOUND_PATHS.timelineClick, 0.34)}>클릭음 테스트</button>
+                  <button type="button" onClick={() => onTestSound(SOUND_PATHS.timelineSelect, 0.42)}>선택음 테스트</button>
+                  <button type="button" onClick={() => onTestSound(SOUND_PATHS.timelineMove, 0.46)}>이동음 테스트</button>
+                </div>
+                <label className="tool-check">
+                  <input
+                    type="checkbox"
+                    checked={settings.showIntroOnLaunch}
+                    onChange={(event) => onSettingsChange({ showIntroOnLaunch: event.target.checked })}
+                  />
+                  시작할 때 인트로 보기
+                </label>
+                <label className="tool-check privacy-mode-toggle">
+                  <input
+                    type="checkbox"
+                    checked={settings.privacyModeEnabled}
+                    onChange={(event) => onSettingsChange({ privacyModeEnabled: event.target.checked })}
+                  />
+                  <span>
+                    개인정보 모드
+                    <small>켜면 민감한 기록을 흐리게 표시합니다.</small>
+                  </span>
+                </label>
+                <label>
+                  움직임 효과
+                  <select
+                    value={settings.motionLevel}
+                    onChange={(event) => onSettingsChange({ motionLevel: event.target.value as MotionLevel })}
+                  >
+                    <option value="full">Full - 빛결과 호흡감 켜기</option>
+                    <option value="reduced">Reduced - 은은하게 줄이기</option>
+                    <option value="off">Off - 반복 움직임 끄기</option>
+                  </select>
+                </label>
+                <div className="tool-actions">
+                  <button type="button" onClick={onReplayIntro}>인트로 다시 보기</button>
+                  <button type="button" onClick={onShowDatabasePath}>DB 위치 보기</button>
+                </div>
+              </section>
             )}
           />
-
           <SettingsSection
             title="키보드 단축키"
             description="방향키, 뒤로가기, 팝업 닫기"
@@ -5492,6 +5462,33 @@ function SettingsPanel({
                   </section>
 
                   <section className="tool-card tool-card-wide">
+                    <strong>일기 파일명 패턴</strong>
+                    <p>TXT/PDF/JSON은 아래 패턴과 맞을 때만 일기로 분류합니다. 애매한 파일은 미확인으로 보냅니다.</p>
+                    <label>
+                      패턴 목록
+                      <textarea
+                        value={diaryPatternText}
+                        onChange={(event) => setDiaryPatternText(event.target.value)}
+                        onBlur={applyDiaryPatterns}
+                        rows={6}
+                        placeholder={"diary\njournal\nhaema\n일기\nyyyy-mm\nyy-mm-dd"}
+                      />
+                    </label>
+                    <div className="tool-actions">
+                      <button type="button" onClick={applyDiaryPatterns}>패턴 저장</button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDiaryPatternText(DEFAULT_DIARY_PATTERNS.join("\n"));
+                          onSettingsChange({ diaryPatterns: DEFAULT_DIARY_PATTERNS });
+                        }}
+                      >
+                        기본값
+                      </button>
+                    </div>
+                  </section>
+
+                  <section className="tool-card tool-card-wide">
                     <strong>스캔 로그</strong>
                     <p>최근 스캔에서 인식/미확인/실패한 파일입니다. 현재 {items.length.toLocaleString()}개 기록, {scannedFolders.length.toLocaleString()}개 폴더가 적용 중입니다.</p>
                     <div className="tool-actions">
@@ -5517,33 +5514,19 @@ function SettingsPanel({
             title="지원 형식 / 파일 직접 추가"
             description="형식별 파일 추가와 최신화 상태"
             render={() => (
-              <section className="tool-card tool-card-wide supported-format-launch-card">
-                <strong>지원 형식 / 파일 직접 추가</strong>
-                <p>목록은 별도 창에서 필요한 형식만 골라 확인합니다. 최신화 날짜와 가져오는 법도 그 안에서 볼 수 있습니다.</p>
-                <div className="tool-actions">
-                  <button type="button" onClick={() => setIsSupportedFormatsOpen(true)}>
-                    지원 형식 열기
-                  </button>
-                </div>
-              </section>
+              <SupportedFormatsPanel
+                settings={settings}
+                items={items}
+                directImports={directImports}
+                selectedId={selectedSupportedFormatId}
+                onSelect={setSelectedSupportedFormatId}
+                onToggleHint={(id) => toggleFreshnessHint(settings, onSettingsChange, id)}
+                onImportCalendarIcs={onImportCalendarIcs}
+                onImportSupportedFiles={onImportSupportedFiles}
+              />
             )}
           />
         </div>
-        {isSupportedFormatsOpen ? (
-          <SupportedFormatsModal
-            settings={settings}
-            items={items}
-            directImports={directImports}
-            onClose={() => setIsSupportedFormatsOpen(false)}
-            onToggleHint={(id) => toggleFreshnessHint(settings, onSettingsChange, id)}
-            onImportCalendarIcs={onImportCalendarIcs}
-            onImportSupportedFiles={onImportSupportedFiles}
-            onOpenGuide={setActiveGuideId}
-          />
-        ) : null}
-        {activeGuide ? (
-          <ImportGuideModal guide={activeGuide} onClose={() => setActiveGuideId(null)} />
-        ) : null}
       </section>
     </div>
   );
@@ -5582,101 +5565,117 @@ function SettingsSection({
   );
 }
 
-function SupportedFormatsModal({
+function SupportedFormatsPanel({
   settings,
   items,
   directImports,
-  onClose,
+  selectedId,
+  onSelect,
   onToggleHint,
   onImportCalendarIcs,
-  onImportSupportedFiles,
-  onOpenGuide
+  onImportSupportedFiles
 }: {
   settings: AppSettings;
   items: ArchiveItem[];
   directImports: DirectImportRecord[];
-  onClose: () => void;
+  selectedId: string;
+  onSelect: (id: string) => void;
   onToggleHint: (id: string) => void;
   onImportCalendarIcs: () => void;
   onImportSupportedFiles: (format: SupportedFileFormat, mode?: "file" | "directory") => void;
-  onOpenGuide: (id: string) => void;
 }) {
-  const [selectedId, setSelectedId] = useState("photo");
   const importFreshness = useMemo(() => buildImportFreshness(items, directImports), [directImports, items]);
+  const selectedEntry = importFreshness.find((entry) => entry.id === selectedId) ?? importFreshness[0] ?? null;
   const selectedFormat = getSupportedFormatById(selectedId);
-  const selectedFreshness = importFreshness.find((entry) => entry.id === selectedId) ?? null;
   const selectedGuide = IMPORT_GUIDES[selectedId];
+  const selectedTitle = selectedFormat?.title ?? selectedEntry?.label ?? "지원 형식";
+  const selectedDescription =
+    selectedFormat?.description
+    ?? (selectedId === "calendar"
+      ? ".ics 일정 백업 파일을 날짜별 일정 기록으로 추가합니다."
+      : selectedId === "direct"
+        ? "직접 추가한 파일 묶음의 최신화 상태를 확인합니다."
+        : "가져온 기록의 상태를 확인합니다.");
+  const selectedExtensionLabel =
+    selectedFormat
+      ? selectedFormat.extensions.map((extension) => extension.toUpperCase()).join(" · ")
+      : selectedId === "calendar" ? "ICS" : selectedId === "direct" ? "DIRECT" : "UNKNOWN";
 
-  return createPortal(
-    <div className="import-guide-backdrop" onPointerDown={onClose}>
-      <section
-        className="import-guide-modal supported-format-modal"
-        aria-label="지원 형식 / 파일 직접 추가"
-        onPointerDown={(event) => event.stopPropagation()}
-      >
-        <div className="import-guide-head">
-          <div>
-            <p className="kicker">IMPORT</p>
-            <h3>지원 형식 / 파일 직접 추가</h3>
-            <p>필요한 기록 형식을 하나씩 골라 추가하고, 지금까지 넣은 기록 범위를 확인합니다.</p>
-          </div>
-          <button type="button" onClick={onClose}>닫기</button>
+  return (
+    <section className="tool-card tool-card-wide supported-format-browser">
+      <div className="supported-format-browser-head">
+        <div>
+          <strong>지원 형식 / 파일 직접 추가</strong>
+          <p>왼쪽에서 기록 형식을 고르면 오른쪽에서 추가 방법, 최신화 상태, 파일 추가 버튼을 한 번에 확인할 수 있습니다.</p>
         </div>
+      </div>
 
-        <label className="supported-format-picker">
-          <span>기록 형식 선택</span>
-          <select value={selectedId} onChange={(event) => setSelectedId(event.target.value)}>
-            <option value="calendar">네이버 캘린더</option>
-            <option value="direct">파일 직접 추가 기록</option>
-            {SUPPORTED_FILE_FORMATS.map((format) => (
-              <option key={format.id} value={format.id}>
-                {format.title}
-              </option>
-            ))}
-          </select>
-        </label>
+      <div className="supported-format-browser-grid">
+        <div className="supported-format-index" aria-label="지원 형식 목록">
+          {importFreshness.map((entry) => {
+            const importLabel = entry.lastImportedAt ? formatDateTime(entry.lastImportedAt) : "아직 추가 없음";
+
+            return (
+              <button
+                type="button"
+                key={entry.id}
+                className={entry.id === selectedId ? "active" : ""}
+                onClick={() => onSelect(entry.id)}
+              >
+                <span>{entry.label}</span>
+                <small>{importLabel}</small>
+              </button>
+            );
+          })}
+        </div>
 
         <article className="supported-format-detail-card">
           <div>
-            <b>{selectedFormat?.title ?? (selectedId === "calendar" ? "네이버 캘린더" : "파일 직접 추가 기록")}</b>
-            <small>
-              {selectedFormat?.description
-                ?? (selectedId === "calendar"
-                  ? ".ics 일정 백업 파일을 날짜별 일정 기록으로 추가합니다."
-                  : "직접 추가한 파일 묶음의 최신화 상태를 확인합니다.")}
-            </small>
-            <span>
-              {selectedFormat
-                ? selectedFormat.extensions.map((extension) => extension.toUpperCase()).join(" · ")
-                : selectedId === "calendar" ? "ICS" : "DIRECT"}
-            </span>
+            <b>{selectedTitle}</b>
+            <small>{selectedDescription}</small>
+            <span>{selectedExtensionLabel}</span>
           </div>
+
           <FormatFreshnessInfo
-            entry={selectedFreshness}
+            entry={selectedEntry}
             mutedIds={settings.freshnessHintMutedIds}
             onToggleHint={onToggleHint}
           />
-        </article>
 
-        <div className="supported-format-modal-actions">
-          {selectedId === "calendar" ? (
-            <button type="button" onClick={onImportCalendarIcs}>파일 추가</button>
-          ) : null}
-          {selectedFormat ? (
-            <>
-              <button type="button" onClick={() => onImportSupportedFiles(selectedFormat)}>파일 추가</button>
-              {selectedFormat.allowDirectory ? (
-                <button type="button" onClick={() => onImportSupportedFiles(selectedFormat, "directory")}>폴더 추가</button>
-              ) : null}
-            </>
-          ) : null}
+          <div className="supported-format-modal-actions">
+            {selectedId === "calendar" ? (
+              <button type="button" onClick={onImportCalendarIcs}>파일 추가</button>
+            ) : null}
+            {selectedFormat ? (
+              <>
+                <button type="button" onClick={() => onImportSupportedFiles(selectedFormat)}>파일 추가</button>
+                {selectedFormat.allowDirectory && selectedFormat.id !== "kakaotalk-chat" ? (
+                  <button type="button" onClick={() => onImportSupportedFiles(selectedFormat, "directory")}>폴더 추가</button>
+                ) : null}
+              </>
+            ) : null}
+          </div>
+
           {selectedGuide ? (
-            <button type="button" className="ghost-button" onClick={() => onOpenGuide(selectedId)}>가져오는 법</button>
-          ) : null}
-        </div>
-      </section>
-    </div>,
-    document.body
+            <section className="supported-format-inline-guide">
+              <strong>가져오는 법</strong>
+              <ol>
+                {selectedGuide.steps.map((step) => (
+                  <li key={step}>{step}</li>
+                ))}
+              </ol>
+              <span>{selectedGuide.format}</span>
+              {selectedGuide.note ? <small>{selectedGuide.note}</small> : null}
+            </section>
+          ) : (
+            <section className="supported-format-inline-guide">
+              <strong>가져오는 법</strong>
+              <p>이 항목은 기록 상태 확인용입니다. 파일 추가가 필요한 형식은 왼쪽 목록에서 선택해 주세요.</p>
+            </section>
+          )}
+        </article>
+      </div>
+    </section>
   );
 }
 
@@ -7697,14 +7696,16 @@ function HelpTour({ steps, onClose }: { steps: HelpTourStep[]; onClose: () => vo
     height: typeof window === "undefined" ? 800 : window.innerHeight
   }));
   const [targets, setTargets] = useState<Array<{ step: HelpTourStep; rect: DOMRect }>>([]);
+  const [activeGuideId, setActiveGuideId] = useState<string | null>(null);
 
   useEffect(() => {
     function updateTargets() {
       if (typeof window === "undefined") return;
       const nextViewport = { width: window.innerWidth, height: window.innerHeight };
+      const guideSteps = getMainHelpGuideSteps(steps);
       setViewport(nextViewport);
       setTargets(
-        steps
+        guideSteps
           .map((step) => {
             const target = document.querySelector<HTMLElement>(`[data-tour-id="${step.targetId}"]`);
             if (!target) return null;
@@ -7715,7 +7716,7 @@ function HelpTour({ steps, onClose }: { steps: HelpTourStep[]; onClose: () => vo
             return { step, rect };
           })
           .filter((target): target is { step: HelpTourStep; rect: DOMRect } => Boolean(target))
-          .slice(0, nextViewport.width < 900 ? 6 : 10)
+          .slice(0, nextViewport.width < 900 ? 5 : 8)
       );
     }
 
@@ -7740,41 +7741,81 @@ function HelpTour({ steps, onClose }: { steps: HelpTourStep[]; onClose: () => vo
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [onClose]);
 
+  const markerTargets = getHelpGuideMarkers(targets, viewport);
+  const activeTarget = markerTargets.find(({ target }) => target.step.id === activeGuideId) ?? null;
+
   return createPortal(
     <div className="help-tour-layer help-guide-layer" role="dialog" aria-modal="true" aria-label="LifeLine 전체 가이드" onMouseDown={(event) => {
       if (event.target instanceof HTMLElement && event.target.classList.contains("help-guide-dim")) onClose();
     }}>
       <div className="help-guide-dim" />
-      <svg className="help-tour-line help-guide-lines" viewBox={`0 0 ${viewport.width} ${viewport.height}`} aria-hidden="true">
-        {targets.map((target, index) => {
-          const labelPosition = getHelpGuideLabelPosition(target.step, target.rect, viewport, index);
-          const linePoints = getHelpGuideLinePoints(target.rect, labelPosition);
-          return (
-            <path
-              d={`M ${linePoints.x1} ${linePoints.y1} C ${(linePoints.x1 + linePoints.x2) / 2} ${linePoints.y1}, ${(linePoints.x1 + linePoints.x2) / 2} ${linePoints.y2}, ${linePoints.x2} ${linePoints.y2}`}
-              key={`${target.step.id}-line`}
-            />
-          );
-        })}
-      </svg>
-      {targets.map((target, index) => {
-        const labelPosition = getHelpGuideLabelPosition(target.step, target.rect, viewport, index);
-        return (
-          <article
-            className="help-guide-card"
-            key={target.step.id}
+      <section className="help-guide-hero" onMouseDown={(event) => event.stopPropagation()}>
+        <span>LifeLine</span>
+        <p>사진, 일기, 채팅, 영상, 위치 기록을 날짜별로 모아 내 시간이 어떻게 쌓였는지 보는 개인 생애 아카이브입니다.</p>
+      </section>
+      {activeTarget ? (
+        <>
+          <span
+            className="help-guide-target-highlight"
             style={{
-              left: `${labelPosition.left}px`,
-              top: `${labelPosition.top}px`,
-              width: `${labelPosition.width}px`
+              left: `${Math.max(12, activeTarget.target.rect.left - 8)}px`,
+              top: `${Math.max(12, activeTarget.target.rect.top - 8)}px`,
+              width: `${activeTarget.target.rect.width + 16}px`,
+              height: `${activeTarget.target.rect.height + 16}px`
             }}
-            onMouseDown={(event) => event.stopPropagation()}
+            aria-hidden="true"
+          />
+          <svg className="help-tour-line help-guide-lines" viewBox={`0 0 ${viewport.width} ${viewport.height}`} aria-hidden="true">
+            {(() => {
+              const linePoints = getHelpGuideMarkerLinePoints(activeTarget.target.rect, activeTarget.markerPosition);
+              return (
+                <path
+                  d={`M ${linePoints.x1} ${linePoints.y1} L ${linePoints.x2} ${linePoints.y2}`}
+                  key={`${activeTarget.target.step.id}-line`}
+                />
+              );
+            })()}
+          </svg>
+        </>
+      ) : null}
+      {markerTargets.map(({ target, markerPosition }, index) => (
+        <button
+          type="button"
+          className={`help-guide-marker ${activeGuideId === target.step.id ? "active" : ""}`}
+          key={`${target.step.id}-marker`}
+          style={{
+            left: `${markerPosition.left}px`,
+            top: `${markerPosition.top}px`
+          }}
+          onMouseEnter={() => setActiveGuideId(target.step.id)}
+          onFocus={() => setActiveGuideId(target.step.id)}
+          onMouseLeave={() => setActiveGuideId(null)}
+          onBlur={() => setActiveGuideId(null)}
+          onMouseDown={(event) => event.stopPropagation()}
+          aria-label={`${index + 1}. ${target.step.title}`}
+        >
+          {index + 1}
+        </button>
+      ))}
+      <section className="help-guide-panel" onMouseDown={(event) => event.stopPropagation()}>
+        {markerTargets.map(({ target }, index) => (
+          <article
+            className={`help-guide-card ${activeGuideId === target.step.id ? "active" : ""}`}
+            key={target.step.id}
+            onMouseEnter={() => setActiveGuideId(target.step.id)}
+            onFocus={() => setActiveGuideId(target.step.id)}
+            onMouseLeave={() => setActiveGuideId(null)}
+            onBlur={() => setActiveGuideId(null)}
+            tabIndex={0}
           >
-            <h3>{target.step.title}</h3>
-            <p>{target.step.body}</p>
+            <span>{index + 1}</span>
+            <div>
+              <h3>{target.step.title}</h3>
+              <p>{target.step.body}</p>
+            </div>
           </article>
-        );
-      })}
+        ))}
+      </section>
       <button type="button" className="help-guide-close" onClick={onClose}>
         닫기
       </button>
@@ -7783,39 +7824,197 @@ function HelpTour({ steps, onClose }: { steps: HelpTourStep[]; onClose: () => vo
   );
 }
 
-function getHelpGuideLabelPosition(
-  step: HelpTourStep,
-  targetRect: DOMRect,
-  viewport: { width: number; height: number },
-  index: number
-) {
-  const margin = 18;
-  const width = Math.min(230, Math.max(178, viewport.width - margin * 2));
-  const heightEstimate = 88;
-  const presets: Record<string, { x: number; y: number }> = {
-    intro: { x: targetRect.right + 20, y: targetRect.top + 12 },
-    "time-travel": { x: targetRect.left - 12, y: targetRect.bottom + 22 },
-    "life-map": { x: targetRect.right + 18, y: targetRect.bottom + 18 },
-    search: { x: targetRect.left - 10, y: targetRect.bottom + 18 },
-    filter: { x: targetRect.left - 10, y: targetRect.bottom + 24 },
-    stats: { x: targetRect.left - 12, y: targetRect.bottom + 78 },
-    event: { x: targetRect.left - 18, y: targetRect.bottom + 34 },
-    path: { x: targetRect.left - width - 24, y: targetRect.bottom + 18 },
-    settings: { x: targetRect.left - width - 24, y: targetRect.bottom + 72 },
-    timeline: { x: targetRect.left + targetRect.width * 0.54, y: targetRect.top - 98 },
-    today: { x: targetRect.right + 22, y: targetRect.top - 10 }
-  };
-  const fallback = {
-    x: targetRect.left + (targetRect.left > viewport.width / 2 ? -width - 24 : targetRect.width + 24),
-    y: targetRect.top + ((index % 3) - 1) * 74
-  };
-  const preferred = presets[step.id] ?? fallback;
+function getMainHelpGuideSteps(steps: HelpTourStep[]) {
+  return steps.flatMap((step) => {
+    if (step.id === "intro" || step.id === "life-map" || step.id === "today") return [];
+    if (step.id === "time-travel") {
+      return [
+        {
+          ...step,
+          id: "journey",
+          title: "시간여행 / 생애지도",
+          body: "시간여행은 연도·월·일로 들어가고, 생애지도는 삶 전체의 흐름을 한눈에 봅니다."
+        }
+      ];
+    }
+    const labels: Record<string, Pick<HelpTourStep, "title" | "body">> = {
+      search: {
+        title: "기억 검색",
+        body: "단어, 사람, 파일명으로 관련 기록이 남아 있는 날짜를 찾습니다."
+      },
+      filter: {
+        title: "필터",
+        body: "기록 종류, 날짜, 대화 대상 같은 조건으로 시간선을 좁혀 봅니다."
+      },
+      stats: {
+        title: "흔적",
+        body: "기록이 많이 남은 날과 사진이 많았던 날처럼 삶의 패턴을 모아 봅니다."
+      },
+      event: {
+        title: "중요한 날",
+        body: "기억하고 싶은 날을 북마크처럼 남기고 시간선에서 다시 찾습니다."
+      },
+      path: {
+        title: "기록 추가",
+        body: "사진, 일기, 채팅, 캘린더 파일을 가져와 LifeLine에 반영합니다."
+      },
+      settings: {
+        title: "설정",
+        body: "사운드, 개인정보 모드, 단축키와 데이터 관리 옵션을 조정합니다."
+      },
+      timeline: {
+        title: "점과 빛",
+        body: "밝고 큰 점은 기록이 많은 시기, 작은 색 점은 기록 종류를 의미합니다."
+      }
+    };
+    return [{ ...step, ...(labels[step.id] ?? {}) }];
+  });
+}
 
-  return {
-    left: Math.round(Math.min(Math.max(margin, preferred.x), viewport.width - width - margin)),
-    top: Math.round(Math.min(Math.max(margin, preferred.y), viewport.height - heightEstimate - margin)),
-    width
+function getHelpGuideMarkers(
+  targets: Array<{ step: HelpTourStep; rect: DOMRect }>,
+  viewport: { width: number; height: number }
+) {
+  const markerSize = 28;
+  const margin = 12;
+  const customOffset: Record<string, { x: number; y: number }> = {
+    journey: { x: 6, y: -18 },
+    filter: { x: 8, y: -18 },
+    stats: { x: 8, y: -18 },
+    event: { x: 8, y: -18 },
+    path: { x: -12, y: -18 },
+    search: { x: -12, y: -18 },
+    settings: { x: -10, y: -18 },
+    timeline: { x: -markerSize / 2, y: -42 }
   };
+
+  return targets.map((target) => {
+    const offset = customOffset[target.step.id] ?? { x: 8, y: -18 };
+    const preferredLeft = target.step.id === "timeline"
+      ? target.rect.left + target.rect.width / 2 + offset.x
+      : target.rect.right + offset.x;
+    const preferredTop = target.rect.top + offset.y;
+
+    return {
+      target,
+      markerPosition: {
+        left: Math.round(Math.min(Math.max(margin, preferredLeft), viewport.width - markerSize - margin)),
+        top: Math.round(Math.min(Math.max(margin, preferredTop), viewport.height - markerSize - margin)),
+        size: markerSize
+      }
+    };
+  });
+}
+
+function getHelpGuideMarkerLinePoints(
+  targetRect: DOMRect,
+  markerPosition: { left: number; top: number; size: number }
+) {
+  return {
+    x1: Math.round(targetRect.left + targetRect.width / 2),
+    y1: Math.round(targetRect.top + targetRect.height / 2),
+    x2: Math.round(markerPosition.left + markerPosition.size / 2),
+    y2: Math.round(markerPosition.top + markerPosition.size / 2)
+  };
+}
+
+function getHelpGuideLayout(
+  targets: Array<{ step: HelpTourStep; rect: DOMRect }>,
+  viewport: { width: number; height: number }
+) {
+  const margin = viewport.width < 900 ? 12 : 22;
+  const width = Math.min(viewport.width < 900 ? 190 : 230, Math.max(164, viewport.width - margin * 2));
+  const heightEstimate = viewport.height < 520 ? 92 : 104;
+  const bottom = Math.max(margin, viewport.height - heightEstimate - margin);
+  const middle = Math.max(margin, Math.round((viewport.height - heightEstimate) / 2));
+  const x = {
+    left: margin,
+    leftMid: Math.round(viewport.width * 0.18),
+    center: Math.round((viewport.width - width) / 2),
+    rightMid: Math.round(viewport.width * 0.64),
+    right: viewport.width - width - margin
+  };
+  const y = {
+    top: margin,
+    upper: Math.round(viewport.height * 0.25),
+    middle,
+    lower: Math.round(viewport.height * 0.58),
+    bottom
+  };
+  const preferredSlot: Record<string, { left: number; top: number }> = {
+    journey: { left: x.left, top: y.upper },
+    path: { left: x.rightMid, top: y.top },
+    settings: { left: x.right, top: y.upper },
+    search: { left: x.rightMid, top: y.middle },
+    filter: { left: x.leftMid, top: y.upper },
+    stats: { left: x.leftMid, top: y.bottom },
+    event: { left: x.rightMid, top: y.bottom },
+    timeline: { left: x.center, top: y.bottom }
+  };
+  const slots = [
+    { left: x.left, top: y.top },
+    { left: x.center, top: y.top },
+    { left: x.right, top: y.top },
+    { left: x.left, top: y.upper },
+    { left: x.right, top: y.upper },
+    { left: x.leftMid, top: y.middle },
+    { left: x.center, top: y.middle },
+    { left: x.rightMid, top: y.middle },
+    { left: x.left, top: y.bottom },
+    { left: x.center, top: y.bottom },
+    { left: x.right, top: y.bottom },
+    { left: x.leftMid, top: y.bottom },
+    { left: x.rightMid, top: y.bottom }
+  ];
+  const placed: Array<{ left: number; top: number; width: number; height: number }> = [];
+
+  return targets.map((target, index) => {
+    const preferred = preferredSlot[target.step.id] ?? slots[index % slots.length];
+    const candidates = [preferred, ...slots];
+    let selected = candidates[0];
+    let bestScore = Number.POSITIVE_INFINITY;
+
+    candidates.forEach((candidate) => {
+      const clamped = {
+        left: Math.round(Math.min(Math.max(margin, candidate.left), viewport.width - width - margin)),
+        top: Math.round(Math.min(Math.max(margin, candidate.top), viewport.height - heightEstimate - margin))
+      };
+      const candidateBox = { ...clamped, width, height: heightEstimate };
+      const overlaps = placed.some((box) => boxesOverlap(candidateBox, box, 12));
+      const targetCenterX = target.rect.left + target.rect.width / 2;
+      const targetCenterY = target.rect.top + target.rect.height / 2;
+      const distanceScore = Math.abs(clamped.left + width / 2 - targetCenterX) + Math.abs(clamped.top + 34 - targetCenterY);
+      const preferredScore = Math.abs(clamped.left - preferred.left) + Math.abs(clamped.top - preferred.top);
+      const score = distanceScore * 0.15 + preferredScore + (overlaps ? 100000 : 0);
+      if (score < bestScore) {
+        selected = clamped;
+        bestScore = score;
+      }
+    });
+
+    placed.push({ ...selected, width, height: heightEstimate });
+    return {
+      target,
+      labelPosition: {
+        left: selected.left,
+        top: selected.top,
+        width
+      }
+    };
+  });
+}
+
+function boxesOverlap(
+  a: { left: number; top: number; width: number; height: number },
+  b: { left: number; top: number; width: number; height: number },
+  gap: number
+) {
+  return !(
+    a.left + a.width + gap < b.left ||
+    b.left + b.width + gap < a.left ||
+    a.top + a.height + gap < b.top ||
+    b.top + b.height + gap < a.top
+  );
 }
 
 function getHelpGuideLinePoints(
