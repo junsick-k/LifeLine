@@ -161,6 +161,7 @@ type AppSettings = {
   freshnessHintMutedIds: string[];
   keyboardShortcuts: KeyboardShortcuts;
   diaryPatterns: string[];
+  privacyModeEnabled: boolean;
 };
 
 type MotionLevel = "full" | "reduced" | "off";
@@ -245,6 +246,9 @@ type DirectImportProgress = {
   addedCount: number;
   skippedCount: number;
   errorCount: number;
+  unknownCount?: number;
+  recordRange?: { oldest: string | null; latest: string | null };
+  importRecordId?: string;
   isComplete: boolean;
   fileReports?: DirectImportFileReport[];
 };
@@ -439,6 +443,22 @@ type ArchiveFilter = {
   searchItemPaths: string[];
 };
 
+type FilterPreset = {
+  id: string;
+  name: string;
+  filter: ArchiveFilter;
+  searchQuery: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+type HelpTourStep = {
+  id: string;
+  targetId: string;
+  title: string;
+  body: string;
+};
+
 type FilterDetailTargetOption = {
   key: string;
   label: string;
@@ -513,6 +533,7 @@ const LIFE_REMOVED_RECORDS_STORAGE_KEY = "lifeline-removed-records";
 const LIFE_DIRECT_IMPORTS_STORAGE_KEY = "lifeline-direct-imports";
 const LIFE_MAP_MILESTONES_STORAGE_KEY = "lifeline-map-milestones";
 const LIFE_FILTER_STORAGE_KEY = "lifeline-active-filter";
+const LIFE_FILTER_PRESETS_STORAGE_KEY = "lifeline-filter-presets";
 const INTRO_DURATION_MS = 11200;
 const DEFAULT_DIARY_PATTERNS = ["diary", "journal", "haema", "일기", "yyyy-mm", "yyyymm", "yy-mm-dd"];
 const DEFAULT_BOOKMARK_CATEGORY_ID = "other";
@@ -614,7 +635,8 @@ const DEFAULT_SETTINGS: AppSettings = {
     goBack: "Backspace",
     closeModal: "Escape"
   },
-  diaryPatterns: DEFAULT_DIARY_PATTERNS
+  diaryPatterns: DEFAULT_DIARY_PATTERNS,
+  privacyModeEnabled: false
 };
 
 const KEYBOARD_SHORTCUT_LABELS: Record<KeyboardShortcutAction, string> = {
@@ -894,6 +916,69 @@ const EMPTY_FILTER: ArchiveFilter = {
   searchItemPaths: []
 };
 
+const HELP_TOUR_STEPS: HelpTourStep[] = [
+  {
+    id: "intro",
+    targetId: "app-title",
+    title: "LifeLine",
+    body: "사진, 일기, 채팅, 영상, 위치 기록을 날짜별로 모아 내 시간이 어떻게 쌓였는지 보는 개인 생애 아카이브입니다."
+  },
+  {
+    id: "time-travel",
+    targetId: "time-travel-button",
+    title: "시간여행",
+    body: "기록이 남아 있는 시간을 따라 연도, 월, 일 단위로 들어가 보는 화면입니다. 좌우 이동으로 이전과 다음 구간을 볼 수 있습니다."
+  },
+  {
+    id: "life-map",
+    targetId: "life-map-button",
+    title: "생애지도",
+    body: "내 삶 전체의 흐름을 멀리서 보고, 기록이 많았던 시기를 빛의 밀도로 확인하는 화면입니다."
+  },
+  {
+    id: "search",
+    targetId: "memory-search",
+    title: "기억 검색",
+    body: "특정 단어, 사람, 파일명을 입력하면 그 말이 남아 있는 날짜를 빠르게 찾아볼 수 있습니다."
+  },
+  {
+    id: "filter",
+    targetId: "filter-button",
+    title: "필터",
+    body: "기록 종류, 날짜, 대화 상대 같은 조건을 조합해 원하는 기록이 있는 시간만 더 또렷하게 볼 수 있습니다."
+  },
+  {
+    id: "stats",
+    targetId: "stats-button",
+    title: "흔적",
+    body: "가장 기록이 많았던 날, 사진이 많이 남은 시기처럼 내 기록의 특징을 조용히 모아 보여줍니다."
+  },
+  {
+    id: "event",
+    targetId: "event-add-button",
+    title: "중요한 날 추가",
+    body: "직접 기억하고 싶은 날을 북마크처럼 표시합니다. 날짜 상세와 생애지도에서 특별한 흔적으로 남습니다."
+  },
+  {
+    id: "path",
+    targetId: "path-settings",
+    title: "경로 설정",
+    body: "사진, 일기, 채팅, 캘린더 같은 기록 파일을 가져올 위치를 설정하고 LifeLine에 반영합니다."
+  },
+  {
+    id: "settings",
+    targetId: "settings-button",
+    title: "설정",
+    body: "사운드, 단축키, 개인정보 모드, 생애지도 옵션과 데이터 관리 기능을 조정하는 공간입니다."
+  },
+  {
+    id: "timeline",
+    targetId: "timeline-area",
+    title: "점과 빛의 의미",
+    body: "밝은 금빛 점은 기록이 많이 남아 있는 시기, 흐린 점은 조용한 시기를 뜻합니다. 작은 색 점과 glow는 기록 종류와 밀도를 은은하게 보여줍니다."
+  }
+];
+
 function App() {
   const [profile, setProfile] = useState<LifeProfile | null>(() => loadLifeProfile());
   const [introState, setIntroState] = useState<AppIntroState>(() =>
@@ -919,6 +1004,7 @@ function App() {
   const [transitionDirection, setTransitionDirection] = useState<TransitionDirection>("forward");
   const [drillTransition, setDrillTransition] = useState<DrillTransition | null>(null);
   const [filter, setFilter] = useState<ArchiveFilter>(() => loadArchiveFilter());
+  const [filterPresets, setFilterPresets] = useState<FilterPreset[]>(() => loadFilterPresets());
   const [isFilterOpen, setIsFilterOpen] = useState(false);
   const [isEventPanelOpen, setIsEventPanelOpen] = useState(false);
   const [isStatsOpen, setIsStatsOpen] = useState(false);
@@ -967,6 +1053,11 @@ function App() {
   useEffect(() => {
     settingsRef.current = settings;
   }, [settings]);
+
+  useEffect(() => {
+    document.body.classList.toggle("privacy-mode", settings.privacyModeEnabled);
+    return () => document.body.classList.remove("privacy-mode");
+  }, [settings.privacyModeEnabled]);
 
   useEffect(() => {
     if (settings.soundEnabled && settings.introSoundEnabled) return;
@@ -1157,6 +1248,10 @@ function App() {
   useEffect(() => {
     saveArchiveFilter(filter);
   }, [filter]);
+
+  useEffect(() => {
+    saveFilterPresets(filterPresets);
+  }, [filterPresets]);
 
   useEffect(() => {
     saveScanLog(scanLog);
@@ -1402,7 +1497,7 @@ function App() {
   const yearTimelineTravelPageCount = yearPoints.length > 14 ? Math.max(2, Math.ceil(yearPoints.length / TIMELINE_TRAVEL_POINTS_PER_PAGE)) : 1;
   const maxYearTimelineTravelPage = yearTimelineTravelPageCount - 1;
   const isLifeMapMode = lifeViewMode === "map" && mode === "year" && timelineView === "line";
-  const shouldShowPresentLabel = !isExpandedYearTimeline || timelineTravelPage >= maxTimelineTravelPage;
+  const shouldShowPresentLabel = mode === "year" && (!isExpandedYearTimeline || timelineTravelPage >= maxTimelineTravelPage);
   const timelineEraNote = useMemo(() => getTimelineEraNote(timelineTravelPage), [timelineTravelPage]);
   const shouldShowTimelineEraNote =
     isExpandedYearTimeline &&
@@ -1691,6 +1786,7 @@ function App() {
     setTransitionDirection("forward");
     setDrillTransition(null);
     setFilter(EMPTY_FILTER);
+    setFilterPresets([]);
     setIsFilterOpen(false);
     setIsEventPanelOpen(false);
     setIsStatsOpen(false);
@@ -1746,6 +1842,57 @@ function App() {
     setSearchHits([]);
     setSearchError(null);
     setIsSearchLoading(false);
+  }
+
+  function saveCurrentFilterPreset(name: string) {
+    const trimmedName = name.trim();
+    if (!trimmedName) return;
+
+    const presetSearchQuery = searchQuery.trim() || filter.searchQuery.trim();
+    const presetFilter = normalizeArchiveFilter({
+      ...filter,
+      searchQuery: presetSearchQuery,
+      searchItemPaths: presetSearchQuery ? searchHits.map((hit) => hit.item_path) : []
+    });
+    const now = new Date().toISOString();
+
+    setFilterPresets((currentPresets) => {
+      const existingPreset = currentPresets.find((preset) => preset.name.trim().toLowerCase() === trimmedName.toLowerCase());
+      const nextPreset: FilterPreset = {
+        id: existingPreset?.id ?? createFilterPresetId(),
+        name: trimmedName,
+        filter: presetFilter,
+        searchQuery: presetSearchQuery,
+        createdAt: existingPreset?.createdAt ?? now,
+        updatedAt: now
+      };
+
+      return [nextPreset, ...currentPresets.filter((preset) => preset.id !== nextPreset.id)].slice(0, 30);
+    });
+    showTemporaryStatus(`필터 프리셋 "${trimmedName}"을 저장했습니다.`);
+  }
+
+  function loadFilterPreset(presetId: string) {
+    const preset = filterPresets.find((item) => item.id === presetId);
+    if (!preset) return;
+
+    const presetFilter = normalizeArchiveFilter(preset.filter);
+    const presetSearchQuery = preset.searchQuery || presetFilter.searchQuery;
+
+    updateArchiveFilter({
+      ...presetFilter,
+      searchQuery: presetSearchQuery,
+      searchItemPaths: presetSearchQuery ? presetFilter.searchItemPaths : []
+    });
+    setSearchQuery(presetSearchQuery);
+    setSearchHits([]);
+    setSearchError(null);
+    setIsSearchLoading(false);
+    showTemporaryStatus(`필터 프리셋 "${preset.name}"을 불러왔습니다.`);
+  }
+
+  function removeFilterPreset(presetId: string) {
+    setFilterPresets((currentPresets) => currentPresets.filter((preset) => preset.id !== presetId));
   }
 
   function requestDeleteItems(itemsToDelete: ArchiveItem[]) {
@@ -2662,7 +2809,7 @@ function App() {
           }]
         });
         setStatus("가져올 수 있는 일정이 없습니다.");
-        window.setTimeout(() => setDirectImportProgress(null), 2600);
+        window.setTimeout(() => setDirectImportProgress(null), 12000);
         return;
       }
 
@@ -2710,7 +2857,7 @@ function App() {
           ? "이미 가져온 캘린더 일정입니다."
           : `캘린더 일정 ${addedCount.toLocaleString()}개를 LifeLine에 가져왔습니다.`
       );
-      window.setTimeout(() => setDirectImportProgress(null), 2600);
+      window.setTimeout(() => setDirectImportProgress(null), 12000);
     } catch (error) {
       setDirectImportProgress({
         title: "네이버 캘린더",
@@ -2731,7 +2878,7 @@ function App() {
         }]
       });
       setStatus(error instanceof Error ? error.message : String(error));
-      window.setTimeout(() => setDirectImportProgress(null), 3200);
+      window.setTimeout(() => setDirectImportProgress(null), 8000);
     }
   }
 
@@ -2773,14 +2920,17 @@ function App() {
       const addedCount = Math.max(0, nextItems.length - items.length);
       const skippedCount = Math.max(0, scannedItems.length - addedCount);
       const errorCount = result.log.filter((entry) => entry.status === "failed").length;
+      const unknownCount = result.log.filter((entry) => entry.status === "unknown").length;
       const importedItems = nextItems.filter((item) => !previousPaths.has(item.path) && scannedItems.some((scannedItem) => scannedItem.path === item.path));
       const fileReports = buildDirectImportFileReports(paths, previousItems, scannedItems, result.log, mode);
+      const importRecordId = importedItems.length > 0 ? createDirectImportId() : undefined;
 
       setItems(nextItems);
       setScanLog((currentLog) => [...result.log, ...currentLog].slice(0, 500));
       if (importedItems.length > 0) {
         setDirectImports((currentImports) => [
           createDirectImportRecord({
+            id: importRecordId,
             title: format.title,
             formatId: format.id,
             sourceType: "direct_add",
@@ -2817,6 +2967,9 @@ function App() {
         addedCount,
         skippedCount,
         errorCount,
+        unknownCount,
+        recordRange: getRecordDateRange(importedItems.length > 0 ? importedItems : scannedItems),
+        importRecordId,
         isComplete: true,
         fileReports
       });
@@ -2826,7 +2979,7 @@ function App() {
           ? `${format.title}에서 새로 추가된 기록이 없습니다.${skippedCount > 0 ? ` 중복으로 보이는 기록 ${skippedCount.toLocaleString()}개는 건너뛰었습니다.` : ""}`
           : `${format.title} 기록 ${addedCount.toLocaleString()}개를 추가했습니다.${pendingDiaryCount > 0 ? ` PDF 일기 ${pendingDiaryCount.toLocaleString()}개는 이어서 분석합니다.` : ""}`
       );
-      window.setTimeout(() => setDirectImportProgress(null), 2600);
+      window.setTimeout(() => setDirectImportProgress(null), 12000);
     } catch (error) {
       setDirectImportProgress({
         title: format.title,
@@ -2847,7 +3000,7 @@ function App() {
         }))
       });
       setStatus(error instanceof Error ? error.message : String(error));
-      window.setTimeout(() => setDirectImportProgress(null), 3200);
+      window.setTimeout(() => setDirectImportProgress(null), 8000);
     }
   }
 
@@ -2880,13 +3033,13 @@ function App() {
     <main className={`lifeline-stage app-main ${introState === "intro" ? "intro-playing" : "ready-main"} motion-${settings.motionLevel}`}>
       <EdgeFlowHints left={canShowLeftFlow} right={canShowRightFlow} />
       <header className="topbar">
-        <div className="topbar-brand">
+        <div className="topbar-brand" data-tour-id="app-title">
           <p className="kicker">LifeLine</p>
           <h1>{profile?.name?.trim() ? `${profile.name.trim()}의 생애 아카이브` : "개인 생애 아카이브"}</h1>
           <p className="topbar-subtitle">사진, 일기, 채팅, 영상을 날짜별로 정리합니다.</p>
         </div>
 
-        <div className="path-control" ref={pathControlRef}>
+        <div className="path-control" ref={pathControlRef} data-tour-id="path-settings">
           <button
             type="button"
             className="path-toggle"
@@ -2920,7 +3073,7 @@ function App() {
           ) : null}
         </div>
 
-        <div className="topbar-search-row">
+        <div className="topbar-search-row" data-tour-id="memory-search">
           {shouldShowQuickSearch ? (
             <QuickSearchBox
               query={quickSearchQuery}
@@ -2961,18 +3114,24 @@ function App() {
           ?
         </button>
 
-        <button type="button" className="settings-toggle" onClick={() => setIsSettingsOpen(true)} aria-label="설정 열기">
+        <button type="button" className="settings-toggle" data-tour-id="settings-button" onClick={() => setIsSettingsOpen(true)} aria-label="설정 열기">
           ⚙
         </button>
 
         {isScanning ? <ProgressMeter progress={scanProgress} /> : null}
         {!isScanning && analysisProgress ? <AnalysisMeter progress={analysisProgress} /> : null}
-        {!isScanning && !analysisProgress && directImportProgress ? <DirectImportMeter progress={directImportProgress} /> : null}
+        {!isScanning && !analysisProgress && directImportProgress ? (
+          <DirectImportMeter
+            progress={directImportProgress}
+            onRemoveImport={directImportProgress.importRecordId ? removeDirectImportRecord : undefined}
+          />
+        ) : null}
       </header>
 
       {isFilterOpen ? (
         <FilterPanel
           filter={filter}
+          presets={filterPresets}
           itemCount={visibleItems.length}
           detailTargetOptions={filterDetailTargets}
           searchQuery={searchQuery}
@@ -2986,6 +3145,9 @@ function App() {
             setIsFilterOpen(false);
             openArchiveItemDate(item, { backDestination: "search" });
           }}
+          onSavePreset={saveCurrentFilterPreset}
+          onLoadPreset={loadFilterPreset}
+          onRemovePreset={removeFilterPreset}
           onClose={() => setIsFilterOpen(false)}
           onApply={applySearchAsFilter}
           onReset={clearArchiveFilter}
@@ -3037,7 +3199,7 @@ function App() {
         />
       ) : null}
 
-      {isHelpOpen ? <HelpModal onClose={() => setIsHelpOpen(false)} /> : null}
+      {isHelpOpen ? <HelpTour steps={HELP_TOUR_STEPS} onClose={() => setIsHelpOpen(false)} /> : null}
 
       {isTodayMemoriesOpen ? (
         <TodayMemoriesPanel
@@ -3101,6 +3263,7 @@ function App() {
             onRemoveTag={removeRecordTag}
             onRequestDelete={requestDeleteItems}
             onDetailCardOpenChange={setIsDayDetailCardOpen}
+            privacyModeEnabled={settings.privacyModeEnabled}
           />
         ) : (
           <>
@@ -3109,6 +3272,7 @@ function App() {
               <div className="life-view-switch" data-active-mode={lifeViewMode} aria-label="생애 보기 모드">
                 <button
                   type="button"
+                  data-tour-id="time-travel-button"
                   data-active={lifeViewMode === "travel" ? "true" : "false"}
                   onClick={() => switchLifeViewMode("travel")}
                 >
@@ -3116,6 +3280,7 @@ function App() {
                 </button>
                 <button
                   type="button"
+                  data-tour-id="life-map-button"
                   data-active={lifeViewMode === "map" ? "true" : "false"}
                   onClick={() => switchLifeViewMode("map")}
                 >
@@ -3125,6 +3290,7 @@ function App() {
               <button
                 type="button"
                 className="view-toggle"
+                data-tour-id="filter-button"
                 onClick={() => setIsFilterOpen(true)}
               >
                 필터{activeFilterCount > 0 ? ` ${activeFilterCount}` : ""}
@@ -3132,6 +3298,7 @@ function App() {
               <button
                 type="button"
                 className="view-toggle"
+                data-tour-id="stats-button"
                 onClick={() => setIsStatsOpen(true)}
               >
                 흔적
@@ -3139,6 +3306,7 @@ function App() {
               <button
                 type="button"
                 className="view-toggle event-add-toggle"
+                data-tour-id="event-add-button"
                 onClick={() => setIsEventPanelOpen(true)}
               >
                 중요한 날 추가
@@ -3247,6 +3415,7 @@ function App() {
                 data-drilling={drillTransition ? "true" : "false"}
                 data-expanded={isExpandedYearTimeline ? "true" : "false"}
                 data-mode={mode}
+                data-tour-id="timeline-area"
                 key={`${mode}-${selectedYear ?? "all"}-${selectedMonth ?? "all"}`}
                 aria-label="LifeLine timeline"
               >
@@ -4561,6 +4730,7 @@ function DeleteConfirmModal({
 
 function FilterPanel({
   filter,
+  presets,
   itemCount,
   detailTargetOptions,
   searchQuery,
@@ -4571,11 +4741,15 @@ function FilterPanel({
   onChange,
   onSearchChange,
   onOpenItem,
+  onSavePreset,
+  onLoadPreset,
+  onRemovePreset,
   onClose,
   onApply,
   onReset
 }: {
   filter: ArchiveFilter;
+  presets: FilterPreset[];
   itemCount: number;
   detailTargetOptions: FilterDetailTargetOption[];
   searchQuery: string;
@@ -4586,10 +4760,14 @@ function FilterPanel({
   onChange: (filter: ArchiveFilter) => void;
   onSearchChange: (query: string) => void;
   onOpenItem: (item: ArchiveItem) => void;
+  onSavePreset: (name: string) => void;
+  onLoadPreset: (presetId: string) => void;
+  onRemovePreset: (presetId: string) => void;
   onClose: () => void;
   onApply: () => void;
   onReset: () => void;
 }) {
+  const [presetName, setPresetName] = useState("");
   const itemByPath = useMemo(() => new Map(searchItems.map((item) => [item.path, item])), [searchItems]);
   const searchGroups = useMemo(
     () => groupSearchHitsByDate(searchHits, itemByPath),
@@ -4618,6 +4796,13 @@ function FilterPanel({
       detailTargets: filter.detailTargets.filter((key) => key !== targetKey),
       detailTarget: filter.detailTarget === targetKey ? "" : filter.detailTarget
     });
+  }
+
+  function submitPreset() {
+    const name = presetName.trim();
+    if (!name) return;
+    onSavePreset(name);
+    setPresetName("");
   }
 
   return (
@@ -4752,6 +4937,50 @@ function FilterPanel({
               </label>
             </>
           ) : null}
+        </div>
+
+        <div className="filter-preset-panel">
+          <div className="filter-preset-head">
+            <div>
+              <strong>필터 프리셋</strong>
+              <span>자주 쓰는 조건을 저장해두고 다시 불러옵니다.</span>
+            </div>
+          </div>
+          <div className="filter-preset-actions">
+            <input
+              value={presetName}
+              onChange={(event) => setPresetName(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") submitPreset();
+              }}
+              placeholder="예: 하은이 카카오톡"
+            />
+            <button type="button" onClick={submitPreset} disabled={!presetName.trim()}>
+              현재 필터 저장
+            </button>
+          </div>
+          {presets.length > 0 ? (
+            <div className="filter-preset-list" aria-label="저장된 필터 프리셋">
+              {presets.map((preset) => (
+                <div className="filter-preset-item" key={preset.id}>
+                  <button type="button" onClick={() => onLoadPreset(preset.id)}>
+                    <b>{preset.name}</b>
+                    <small>{summarizeFilterPreset(preset, detailTargetOptions)}</small>
+                  </button>
+                  <button
+                    type="button"
+                    className="filter-preset-delete"
+                    onClick={() => onRemovePreset(preset.id)}
+                    aria-label={`${preset.name} 프리셋 삭제`}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="filter-preset-empty">아직 저장된 필터가 없습니다.</p>
+          )}
         </div>
 
         <div className="filter-search-results">
@@ -5043,6 +5272,17 @@ function SettingsPanel({
                 onChange={(event) => onSettingsChange({ showIntroOnLaunch: event.target.checked })}
               />
               시작할 때 인트로 보기
+            </label>
+            <label className="tool-check privacy-mode-toggle">
+              <input
+                type="checkbox"
+                checked={settings.privacyModeEnabled}
+                onChange={(event) => onSettingsChange({ privacyModeEnabled: event.target.checked })}
+              />
+              <span>
+                개인정보 모드
+                <small>켜면 민감한 기록을 흐리게 표시합니다.</small>
+              </span>
             </label>
             <label>
               움직임 효과
@@ -5799,7 +6039,8 @@ function DayDetail({
   onAddTag,
   onRemoveTag,
   onRequestDelete,
-  onDetailCardOpenChange
+  onDetailCardOpenChange,
+  privacyModeEnabled
 }: {
   point: TimelinePoint;
   allItems: ArchiveItem[];
@@ -5815,9 +6056,13 @@ function DayDetail({
   onRemoveTag: (item: ArchiveItem, tag: string) => void;
   onRequestDelete: (items: ArchiveItem[]) => void;
   onDetailCardOpenChange: (isOpen: boolean) => void;
+  privacyModeEnabled: boolean;
 }) {
-  const summary = getKindSummary(point.items);
-  const displayItems = useMemo(() => point.items.filter((item) => item.kind !== "location"), [point.items]);
+  const displayItems = useMemo(
+    () => point.items.filter((item) => item.kind !== "location" && !(privacyModeEnabled && isYouTubeHistoryRecord(item))),
+    [point.items, privacyModeEnabled]
+  );
+  const summary = privacyModeEnabled ? getKindSummary(displayItems) : getKindSummary(point.items);
   const displaySummary = useMemo(() => getKindSummary(displayItems), [displayItems]);
   const [activeKind, setActiveKind] = useState<ArchiveKind | "all">("all");
   const [isEventFormOpen, setIsEventFormOpen] = useState(false);
@@ -5909,14 +6154,15 @@ function DayDetail({
   );
   const canOpenLocationMap = useMemo(
     () =>
+      !privacyModeEnabled &&
       !point.isUnknown &&
       isFullDate(point.id) &&
       (hasLocationRecordForDate || point.items.some((item) => item.kind === "photo")),
-    [hasLocationRecordForDate, point.id, point.isUnknown, point.items]
+    [hasLocationRecordForDate, point.id, point.isUnknown, point.items, privacyModeEnabled]
   );
   const dayOverview = useMemo(
-    () => buildDayOverview(displayItems, point.items, events, hasLocationRecordForDate),
-    [displayItems, events, hasLocationRecordForDate, point.items]
+    () => buildDayOverview(displayItems, privacyModeEnabled ? displayItems : point.items, events, privacyModeEnabled ? false : hasLocationRecordForDate),
+    [displayItems, events, hasLocationRecordForDate, point.items, privacyModeEnabled]
   );
   const dayRecordNavCards = useMemo(() => buildDayRecordNavCards(displayItems), [displayItems]);
   const visibleEvents = useMemo(
@@ -6325,11 +6571,11 @@ function DayDetail({
             data-state={canOpenLocationMap ? "available" : "empty"}
             disabled={!canOpenLocationMap}
             onClick={() => scrollToDaySection({ id: "map-card", label: "지도", countLabel: "", section: "map" })}
-            title={canOpenLocationMap ? "이 날의 이동 지도 보기" : "이 날에는 위치 기록이나 GPS 사진이 없습니다."}
+            title={privacyModeEnabled ? "개인정보 모드에서는 위치 지도를 숨깁니다." : canOpenLocationMap ? "이 날의 이동 지도 보기" : "이 날에는 위치 기록이나 GPS 사진이 없습니다."}
           >
             <span>지도</span>
-            <strong>{canOpenLocationMap ? "이동 흔적 보기" : "위치 기록 없음"}</strong>
-            <small>{canOpenLocationMap ? "동선과 GPS 사진을 한곳에서 봅니다." : "Google Timeline 또는 GPS 사진이 있는 날에 열립니다."}</small>
+            <strong>{privacyModeEnabled ? "개인정보 모드" : canOpenLocationMap ? "이동 흔적 보기" : "위치 기록 없음"}</strong>
+            <small>{privacyModeEnabled ? "위치 지도는 숨겨져 있습니다." : canOpenLocationMap ? "동선과 GPS 사진을 한곳에서 봅니다." : "Google Timeline 또는 GPS 사진이 있는 날에 열립니다."}</small>
           </button>
         </div>
         {dayOverview.chips.length > 0 ? (
@@ -6349,11 +6595,11 @@ function DayDetail({
             data-state={canOpenLocationMap ? "available" : "empty"}
             disabled={!canOpenLocationMap}
             onClick={() => scrollToDaySection({ id: "map-card", label: "지도", countLabel: "", section: "map" })}
-            title={canOpenLocationMap ? "이 날의 이동 지도 보기" : "이 날에는 위치 기록이나 GPS 사진이 없습니다."}
+            title={privacyModeEnabled ? "개인정보 모드에서는 위치 지도를 숨깁니다." : canOpenLocationMap ? "이 날의 이동 지도 보기" : "이 날에는 위치 기록이나 GPS 사진이 없습니다."}
           >
             <span>지도</span>
-            <strong>{canOpenLocationMap ? "이동 흔적 보기" : "위치 기록 없음"}</strong>
-            <small>{canOpenLocationMap ? "동선과 GPS 사진을 한곳에서 봅니다." : "Google Timeline 또는 GPS 사진이 있는 날에 열립니다."}</small>
+            <strong>{privacyModeEnabled ? "개인정보 모드" : canOpenLocationMap ? "이동 흔적 보기" : "위치 기록 없음"}</strong>
+            <small>{privacyModeEnabled ? "위치 지도는 숨겨져 있습니다." : canOpenLocationMap ? "동선과 GPS 사진을 한곳에서 봅니다." : "Google Timeline 또는 GPS 사진이 있는 날에 열립니다."}</small>
           </button>
         </div>
         {dayRecordNavCards.length > 0 || events.length > 0 ? (
@@ -7264,67 +7510,155 @@ function CalendarView({
   );
 }
 
-function HelpModal({ onClose }: { onClose: () => void }) {
+function HelpTour({ steps, onClose }: { steps: HelpTourStep[]; onClose: () => void }) {
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [targetRect, setTargetRect] = useState<DOMRect | null>(null);
+  const [viewport, setViewport] = useState(() => ({
+    width: typeof window === "undefined" ? 1200 : window.innerWidth,
+    height: typeof window === "undefined" ? 800 : window.innerHeight
+  }));
+  const activeStep = steps[Math.min(activeIndex, steps.length - 1)];
+
+  useEffect(() => {
+    function updateTargetRect() {
+      if (typeof window === "undefined") return;
+      const target = document.querySelector<HTMLElement>(`[data-tour-id="${activeStep.targetId}"]`);
+      setViewport({ width: window.innerWidth, height: window.innerHeight });
+      setTargetRect(target ? target.getBoundingClientRect() : null);
+    }
+
+    updateTargetRect();
+    window.addEventListener("resize", updateTargetRect);
+    window.addEventListener("scroll", updateTargetRect, true);
+
+    return () => {
+      window.removeEventListener("resize", updateTargetRect);
+      window.removeEventListener("scroll", updateTargetRect, true);
+    };
+  }, [activeStep.targetId]);
+
+  useEffect(() => {
+    function closeOnEscape(event: globalThis.KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      onClose();
+    }
+
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [onClose]);
+
+  const panelPosition = getHelpTourPanelPosition(targetRect, viewport.width, viewport.height);
+  const linePoints = getHelpTourLinePoints(targetRect, panelPosition);
+
+  function goToStep(offset: number) {
+    setActiveIndex((currentIndex) => Math.max(0, Math.min(steps.length - 1, currentIndex + offset)));
+  }
+
   return createPortal(
-    <div
-      className="help-modal-backdrop"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <section className="help-modal" role="dialog" aria-modal="true" aria-label="LifeLine 도움말">
-        <header className="help-modal-head">
-          <div>
-            <span>LifeLine guide</span>
-            <h3>도움말</h3>
-            <p>시간선의 점과 빛이 무엇을 의미하는지, 핵심 화면을 짧게 안내합니다.</p>
-          </div>
-          <button type="button" className="panel-close" onClick={onClose} aria-label="도움말 닫기">
-            ×
+    <div className="help-tour-layer" role="dialog" aria-modal="true" aria-label="LifeLine 가이드">
+      {targetRect ? (
+        <div
+          className="help-tour-spotlight"
+          style={{
+            left: `${Math.max(12, targetRect.left - 10)}px`,
+            top: `${Math.max(12, targetRect.top - 10)}px`,
+            width: `${targetRect.width + 20}px`,
+            height: `${targetRect.height + 20}px`
+          }}
+        />
+      ) : (
+        <div className="help-tour-dim" />
+      )}
+
+      {linePoints ? (
+        <svg className="help-tour-line" viewBox={`0 0 ${viewport.width} ${viewport.height}`} aria-hidden="true">
+          <path d={`M ${linePoints.x1} ${linePoints.y1} C ${(linePoints.x1 + linePoints.x2) / 2} ${linePoints.y1}, ${(linePoints.x1 + linePoints.x2) / 2} ${linePoints.y2}, ${linePoints.x2} ${linePoints.y2}`} />
+        </svg>
+      ) : null}
+
+      <section
+        className="help-tour-card"
+        style={{
+          left: `${panelPosition.left}px`,
+          top: `${panelPosition.top}px`,
+          width: `${panelPosition.width}px`
+        }}
+      >
+        <span className="help-tour-step-count">{activeIndex + 1} / {steps.length}</span>
+        <h3>{activeStep.title}</h3>
+        <p>{activeStep.body}</p>
+        <div className="help-tour-actions">
+          <button type="button" onClick={() => goToStep(-1)} disabled={activeIndex === 0}>
+            이전
           </button>
-        </header>
-
-        <div className="help-section-grid">
-          <article>
-            <h4>LifeLine이란?</h4>
-            <p>사진, 일기, 채팅, 영상, 일정, 위치 기록을 날짜별로 모아 내 시간이 어떻게 흘러왔는지 보여주는 개인 아카이브입니다.</p>
-          </article>
-          <article>
-            <h4>시간여행</h4>
-            <p>연도에서 월, 날짜로 들어가며 기록이 남은 시기를 따라 탐색합니다. 좌우 이동으로 이전/다음 구간을 볼 수 있습니다.</p>
-          </article>
-          <article>
-            <h4>생애지도</h4>
-            <p>전체 생애 흐름을 멀리서 보고, 기록 밀도와 생애 이정표, 생애 범위를 함께 확인하는 화면입니다.</p>
-          </article>
-          <article>
-            <h4>하루 기록 보기</h4>
-            <p>일 상세 화면에서는 사진/영상 미리보기와 기록 카드가 먼저 보이고, 카드를 눌러 필요한 목록만 열어봅니다.</p>
-          </article>
-          <article>
-            <h4>검색과 필터</h4>
-            <p>기억 검색은 빠른 단어 탐색용이고, 필터는 기록 종류, 대상, 날짜 조건을 조합해 시간선을 좁혀 보는 기능입니다.</p>
-          </article>
-          <article>
-            <h4>중요한 순간</h4>
-            <p>직접 표시한 특별한 날입니다. 날짜 상세와 생애지도에서 다른 기록보다 조금 더 또렷한 흔적으로 남습니다.</p>
-          </article>
-        </div>
-
-        <div className="help-legend" aria-label="시간선 범례">
-          <h4>점과 빛의 의미</h4>
-          <ul>
-            <li><span className="help-dot help-dot-gold" />밝은 금빛 점은 기록이 많이 남아 있는 시기를 뜻합니다.</li>
-            <li><span className="help-dot help-dot-dim" />흐린 점은 기록이 적거나 없는 조용한 시기입니다.</li>
-            <li><span className="help-dot help-dot-multi" />작은 색 점들은 그 날짜나 연도에 포함된 기록 종류를 나타냅니다.</li>
-            <li><span className="help-dot help-dot-blue" />은은한 사건 표식은 북마크나 중요한 순간입니다.</li>
-            <li><span className="help-dot help-dot-silver" />생애지도 이정표는 나이와 생애 단계 기준으로 표시되는 보조 기준점입니다.</li>
-          </ul>
+          {activeIndex < steps.length - 1 ? (
+            <button type="button" onClick={() => goToStep(1)}>
+              다음
+            </button>
+          ) : (
+            <button type="button" onClick={onClose}>
+              종료
+            </button>
+          )}
+          <button type="button" className="ghost-button" onClick={onClose}>
+            닫기
+          </button>
         </div>
       </section>
     </div>,
     document.body
   );
+}
+
+function getHelpTourPanelPosition(targetRect: DOMRect | null, viewportWidth: number, viewportHeight: number) {
+  const margin = 22;
+  const width = Math.min(360, Math.max(280, viewportWidth - margin * 2));
+  const heightEstimate = 230;
+
+  if (!targetRect) {
+    return {
+      left: Math.max(margin, (viewportWidth - width) / 2),
+      top: Math.max(margin, (viewportHeight - heightEstimate) / 2),
+      width
+    };
+  }
+
+  const spaceRight = viewportWidth - targetRect.right;
+  const spaceLeft = targetRect.left;
+  const preferredTop = targetRect.top + targetRect.height / 2 - heightEstimate / 2;
+  let left = targetRect.right + 30;
+
+  if (spaceRight < width + 46 && spaceLeft > width + 46) {
+    left = targetRect.left - width - 30;
+  } else if (spaceRight < width + 46) {
+    left = Math.min(Math.max(margin, targetRect.left + targetRect.width / 2 - width / 2), viewportWidth - width - margin);
+  }
+
+  return {
+    left: Math.min(Math.max(margin, left), viewportWidth - width - margin),
+    top: Math.min(Math.max(margin, preferredTop), Math.max(margin, viewportHeight - heightEstimate - margin)),
+    width
+  };
+}
+
+function getHelpTourLinePoints(
+  targetRect: DOMRect | null,
+  panelPosition: { left: number; top: number; width: number }
+) {
+  if (!targetRect) return null;
+
+  const targetCenterX = targetRect.left + targetRect.width / 2;
+  const targetCenterY = targetRect.top + targetRect.height / 2;
+  const panelCenterX = panelPosition.left + panelPosition.width / 2;
+  const panelCenterY = panelPosition.top + 74;
+
+  return {
+    x1: Math.round(targetCenterX),
+    y1: Math.round(targetCenterY),
+    x2: Math.round(panelCenterX),
+    y2: Math.round(panelCenterY)
+  };
 }
 
 function ChatDayPanel({
@@ -7417,12 +7751,23 @@ function AnalysisMeter({ progress }: { progress: AnalysisProgress }) {
   );
 }
 
-function DirectImportMeter({ progress }: { progress: DirectImportProgress }) {
+function DirectImportMeter({
+  progress,
+  onRemoveImport
+}: {
+  progress: DirectImportProgress;
+  onRemoveImport?: (importId: string) => void;
+}) {
   const percent = progress.total > 0 ? Math.round((progress.processed / progress.total) * 100) : 4;
   const filename = progress.currentPath.split(/[\\/]/).pop();
   const reports = progress.fileReports ?? [];
   const visibleReports = reports.slice(0, 8);
   const hiddenReportCount = Math.max(0, reports.length - visibleReports.length);
+  const unknownCount = progress.unknownCount ?? reports.filter((report) => report.status === "unknown").length;
+  const rangeText =
+    progress.recordRange?.oldest && progress.recordRange?.latest
+      ? `${progress.recordRange.oldest} ~ ${progress.recordRange.latest}`
+      : "날짜 미확인";
 
   return (
     <div className="progress-meter direct-import-meter" aria-label="파일 직접 추가 상태">
@@ -7437,6 +7782,18 @@ function DirectImportMeter({ progress }: { progress: DirectImportProgress }) {
         {filename ? `${filename} · ` : ""}
         새 기록 {progress.addedCount.toLocaleString()}개 · 중복 제외 {progress.skippedCount.toLocaleString()}개 · 오류 {progress.errorCount.toLocaleString()}개
       </small>
+      <div className="direct-import-summary-grid" aria-label="이번 가져오기 결과 요약">
+        <span><b>추가됨</b>{progress.addedCount.toLocaleString()}개</span>
+        <span><b>중복 제외</b>{progress.skippedCount.toLocaleString()}개</span>
+        <span><b>실패</b>{progress.errorCount.toLocaleString()}개</span>
+        <span><b>미확인</b>{unknownCount.toLocaleString()}개</span>
+        <span className="wide"><b>기록 범위</b>{rangeText}</span>
+      </div>
+      {progress.isComplete && progress.importRecordId && onRemoveImport ? (
+        <button type="button" className="direct-import-rollback-button" onClick={() => onRemoveImport(progress.importRecordId!)}>
+          방금 가져온 기록 앱에서 제거
+        </button>
+      ) : null}
       {visibleReports.length > 0 ? (
         <div className="direct-import-report-list" aria-label="파일별 가져오기 결과">
           {visibleReports.map((report) => (
@@ -8089,6 +8446,41 @@ function summarizeActiveFilter(filter: ArchiveFilter, target: FilterDetailTarget
   return `${parts.length > 0 ? parts.join(" · ") : "전체 기록"} · 총 ${itemCount.toLocaleString()}개의 기록이 표시됩니다.`;
 }
 
+function summarizeFilterPreset(preset: FilterPreset, detailTargetOptions: FilterDetailTargetOption[]) {
+  const filter = normalizeArchiveFilter(preset.filter);
+  const parts: string[] = [];
+
+  if (filter.kind !== "all") {
+    parts.push(KIND_LABEL[filter.kind] ?? filter.kind);
+  }
+
+  const detailTargetKeys = filter.detailTargets.length > 0
+    ? filter.detailTargets
+    : filter.detailTarget
+      ? [filter.detailTarget]
+      : [];
+
+  if (detailTargetKeys.length > 0) {
+    const labels = detailTargetKeys
+      .map((key) => detailTargetOptions.find((option) => option.key === key)?.label)
+      .filter((label): label is string => Boolean(label));
+    const targetSummary = labels.length > 0 ? labels.slice(0, 2).join(", ") : `대상 ${detailTargetKeys.length}개`;
+    parts.push(detailTargetKeys.length > 2 ? `${targetSummary} 외 ${detailTargetKeys.length - 2}개` : targetSummary);
+  }
+
+  const searchText = preset.searchQuery || filter.searchQuery;
+  if (searchText.trim()) {
+    parts.push(`검색어: ${searchText.trim()}`);
+  }
+
+  const dateLabel = getActiveDateFilterLabel(filter);
+  if (dateLabel) {
+    parts.push(dateLabel.replace(/^날짜:\s*/, ""));
+  }
+
+  return parts.length > 0 ? parts.join(" · ") : "전체 기록";
+}
+
 function buildActiveConditionChips(
   filter: ArchiveFilter,
   detailTargetOptions: FilterDetailTargetOption[],
@@ -8438,6 +8830,18 @@ function getSupportedFormatById(id: string) {
   return SUPPORTED_FILE_FORMATS.find((format) => format.id === id) ?? null;
 }
 
+function getRecordDateRange(items: ArchiveItem[]) {
+  const dates = items
+    .map((item) => item.date)
+    .filter((date) => date && date !== "unknown")
+    .sort();
+
+  return {
+    oldest: dates[0] ?? null,
+    latest: dates[dates.length - 1] ?? null
+  };
+}
+
 function doesImportRecordCoverItem(record: DirectImportRecord, item: ArchiveItem) {
   if (record.itemPaths.includes(item.path) || record.sourcePaths.includes(item.source_path)) {
     return true;
@@ -8780,6 +9184,7 @@ function normalizeAppSettings(settings?: Partial<AppSettings>): AppSettings {
     lifeMapRangeTargetAge: normalizeLifeMapRangeTargetAge(mergedSettings.lifeMapRangeTargetAge),
     freshnessHintMutedIds: normalizeStringArray(mergedSettings.freshnessHintMutedIds),
     keyboardShortcuts: normalizeKeyboardShortcuts(mergedSettings.keyboardShortcuts),
+    privacyModeEnabled: Boolean(mergedSettings.privacyModeEnabled),
     diaryPatterns: Array.isArray(diaryPatterns) && diaryPatterns.length > 0
       ? diaryPatterns
       : DEFAULT_DIARY_PATTERNS
@@ -8827,6 +9232,51 @@ function loadArchiveFilter(): ArchiveFilter {
 
 function saveArchiveFilter(filter: ArchiveFilter) {
   window.localStorage.setItem(LIFE_FILTER_STORAGE_KEY, JSON.stringify(normalizeArchiveFilter(filter)));
+}
+
+function loadFilterPresets(): FilterPreset[] {
+  return normalizeFilterPresets(loadJsonArray<FilterPreset>(LIFE_FILTER_PRESETS_STORAGE_KEY));
+}
+
+function saveFilterPresets(presets: FilterPreset[]) {
+  window.localStorage.setItem(LIFE_FILTER_PRESETS_STORAGE_KEY, JSON.stringify(normalizeFilterPresets(presets).slice(0, 30)));
+}
+
+function normalizeFilterPresets(value: unknown): FilterPreset[] {
+  if (!Array.isArray(value)) return [];
+
+  const seenIds = new Set<string>();
+
+  return value
+    .map((item) => {
+      const source = item && typeof item === "object" ? item as Partial<FilterPreset> : {};
+      const name = typeof source.name === "string" ? source.name.trim() : "";
+      if (!name) return null;
+
+      const id = typeof source.id === "string" && source.id.trim() ? source.id : createFilterPresetId();
+      if (seenIds.has(id)) return null;
+      seenIds.add(id);
+
+      const filter = normalizeArchiveFilter(source.filter);
+      const searchQuery = typeof source.searchQuery === "string" ? source.searchQuery : filter.searchQuery;
+      const createdAt = typeof source.createdAt === "string" ? source.createdAt : new Date().toISOString();
+      const updatedAt = typeof source.updatedAt === "string" ? source.updatedAt : createdAt;
+
+      return {
+        id,
+        name,
+        filter,
+        searchQuery,
+        createdAt,
+        updatedAt
+      };
+    })
+    .filter((preset): preset is FilterPreset => Boolean(preset))
+    .slice(0, 30);
+}
+
+function createFilterPresetId() {
+  return `filter-preset-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 function normalizeArchiveFilter(value: unknown): ArchiveFilter {
@@ -9382,6 +9832,7 @@ function normalizeDirectImportSourceType(sourceType: DirectImportRecord["sourceT
 }
 
 function createDirectImportRecord({
+  id,
   title,
   formatId,
   sourceType,
@@ -9392,6 +9843,7 @@ function createDirectImportRecord({
   skippedCount,
   errorCount
 }: {
+  id?: string;
   title: string;
   formatId: string;
   sourceType: DirectImportRecord["sourceType"];
@@ -9403,7 +9855,7 @@ function createDirectImportRecord({
   errorCount: number;
 }): DirectImportRecord {
   return {
-    id: `direct-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    id: id ?? createDirectImportId(),
     addedAt: new Date().toISOString(),
     title,
     sourceType,
@@ -9416,6 +9868,10 @@ function createDirectImportRecord({
     skippedCount,
     errorCount
   };
+}
+
+function createDirectImportId() {
+  return `direct-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 function createPendingImportFileReports(paths: string[]): DirectImportFileReport[] {
@@ -9519,7 +9975,8 @@ function clearLocalLifeData() {
     LIFE_REMOVED_RECORDS_STORAGE_KEY,
     LIFE_DIRECT_IMPORTS_STORAGE_KEY,
     LIFE_MAP_MILESTONES_STORAGE_KEY,
-    LIFE_FILTER_STORAGE_KEY
+    LIFE_FILTER_STORAGE_KEY,
+    LIFE_FILTER_PRESETS_STORAGE_KEY
   ].forEach((key) => window.localStorage.removeItem(key));
 }
 
@@ -10585,6 +11042,20 @@ function getRecordSubtitle(item: ArchiveItem) {
 function isKakaoTalkRecord(item: ArchiveItem) {
   const source = `${item.source_path} ${item.name}`.toLowerCase();
   return source.includes("kakaotalk") || source.includes("kakao") || source.includes("talk_");
+}
+
+function isYouTubeHistoryRecord(item: ArchiveItem) {
+  const text = [
+    item.name,
+    item.excerpt,
+    item.path,
+    item.source_path
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLocaleLowerCase();
+
+  return text.includes("youtube") || text.includes("유튜브") || text.includes("watch-history") || text.includes("search-history");
 }
 
 function extractKakaoTalkRoomName(item: ArchiveItem) {
