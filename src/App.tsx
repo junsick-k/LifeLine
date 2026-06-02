@@ -510,6 +510,7 @@ type LifeMapRange = {
 type AppIntroState = "setup" | "intro" | "ready";
 type LifeEventScope = "major" | "minor";
 type BackDestination = "home" | "today" | "stats" | "search";
+type SettingsInitialSection = "supported-formats" | null;
 
 type BookmarkCategory = {
   id: string;
@@ -944,7 +945,7 @@ const HELP_TOUR_STEPS: HelpTourStep[] = [
   },
   {
     id: "time-travel",
-    targetId: "time-travel-button",
+    targetId: "life-view-switch",
     title: "시간여행",
     body: "기록이 남아 있는 시간을 따라 연도, 월, 일 단위로 들어가 보는 화면입니다. 좌우 이동으로 이전과 다음 구간을 볼 수 있습니다."
   },
@@ -1001,6 +1002,12 @@ const HELP_TOUR_STEPS: HelpTourStep[] = [
     targetId: "today-memory",
     title: "오늘의 기억",
     body: "오늘과 같은 날짜에 남아 있던 지난 기록을 조용히 꺼내봅니다."
+  },
+  {
+    id: "unknown",
+    targetId: "unknown-files",
+    title: "미확인 파일",
+    body: "날짜를 찾지 못한 파일을 확인하고 직접 정리합니다."
   }
 ];
 
@@ -1034,6 +1041,7 @@ function App() {
   const [isEventPanelOpen, setIsEventPanelOpen] = useState(false);
   const [isStatsOpen, setIsStatsOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [settingsInitialSection, setSettingsInitialSection] = useState<SettingsInitialSection>(null);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
   const [isTodayMemoriesOpen, setIsTodayMemoriesOpen] = useState(false);
   const [isUnknownFilesOpen, setIsUnknownFilesOpen] = useState(false);
@@ -2095,6 +2103,12 @@ function App() {
     });
   }
 
+  function openSupportedFormatsFromPathPanel() {
+    setIsPathPanelOpen(false);
+    setSettingsInitialSection("supported-formats");
+    setIsSettingsOpen(true);
+  }
+
   async function applyScanPath() {
     const trimmedPath = scanPath.trim();
     const normalizedPath = normalizeFolderPath(trimmedPath);
@@ -3072,7 +3086,7 @@ function App() {
 
   return (
     <>
-    <main className={`lifeline-stage app-main ${introState === "intro" ? "intro-playing" : "ready-main"} motion-${settings.motionLevel}`}>
+    <main className={`lifeline-stage app-main ${introState === "intro" ? "intro-playing" : "ready-main"} ${isHelpOpen ? "help-guide-active" : ""} motion-${settings.motionLevel}`}>
       <EdgeFlowHints left={canShowLeftFlow} right={canShowRightFlow} />
       <header className="topbar">
         <div className="topbar-brand" data-tour-id="app-title">
@@ -3095,6 +3109,19 @@ function App() {
 
           {isPathPanelOpen ? (
             <div className="path-panel">
+              <div className="path-panel-head">
+                <div>
+                  <p className="kicker">IMPORT</p>
+                  <strong>기록 폴더 추가</strong>
+                  <span>기록 파일이 들어 있는 폴더를 선택하면 날짜별 시간선에 반영합니다.</span>
+                </div>
+                <button type="button" className="path-panel-close" onClick={() => setIsPathPanelOpen(false)} aria-label="닫기">
+                  닫기
+                </button>
+              </div>
+              <div className="path-panel-note">
+                사진, 일기, 채팅 파일을 모아둔 폴더를 선택해주세요. 지원하지 않는 파일은 자동으로 제외되고, 이미 들어온 기록은 중복으로 추가되지 않습니다.
+              </div>
               <label htmlFor="scan-path">추가할 기록 폴더</label>
               <div className="path-picker-row">
                 <input
@@ -3113,6 +3140,12 @@ function App() {
                 </button>
               </div>
               <p>적용하면 이 폴더의 기록으로 시간선을 새로 구성합니다. 이미 적용한 폴더는 다시 적용하지 않습니다.</p>
+              <div className="path-panel-guide">
+                <p>폴더가 아니라 파일 몇 개만 넣고 싶을 때 사용하세요.</p>
+                <button type="button" className="ghost-button" onClick={openSupportedFormatsFromPathPanel}>
+                  특정 파일만 추가하기
+                </button>
+              </div>
               <ScannedFolderList folders={scannedFolders} onRemove={removeAppliedFolder} />
             </div>
           ) : null}
@@ -3217,6 +3250,7 @@ function App() {
 
       {isSettingsOpen ? (
         <SettingsPanel
+          initialOpenSection={settingsInitialSection}
           settings={settings}
           items={displayItems}
           scannedFolders={scannedFolders}
@@ -3225,7 +3259,10 @@ function App() {
           recordTags={recordTags}
           removedRecords={removedRecords}
           directImports={directImports}
-          onClose={() => setIsSettingsOpen(false)}
+          onClose={() => {
+            setIsSettingsOpen(false);
+            setSettingsInitialSection(null);
+          }}
           onSettingsChange={(partialSettings) => setSettings((currentSettings) => ({ ...currentSettings, ...partialSettings }))}
           onExportBackup={exportBackup}
           onImportBackup={importBackup}
@@ -3313,10 +3350,9 @@ function App() {
           <>
             <div className="timeline-meta">
               {mode === "year" ? null : <strong className="timeline-context-title">{renderModeLabel(mode, selectedYear, selectedMonth)}</strong>}
-              <div className="life-view-switch" data-active-mode={lifeViewMode} aria-label="생애 보기 모드">
+              <div className="life-view-switch" data-active-mode={lifeViewMode} data-tour-id="life-view-switch" aria-label="생애 보기 모드">
                 <button
                   type="button"
-                  data-tour-id="time-travel-button"
                   data-active={lifeViewMode === "travel" ? "true" : "false"}
                   onClick={() => switchLifeViewMode("travel")}
                 >
@@ -3324,7 +3360,6 @@ function App() {
                 </button>
                 <button
                   type="button"
-                  data-tour-id="life-map-button"
                   data-active={lifeViewMode === "map" ? "true" : "false"}
                   onClick={() => switchLifeViewMode("map")}
                 >
@@ -4471,7 +4506,7 @@ function LifeMapMilestoneManager({
 
 function UnknownDock({ items, onOpen }: { items: ArchiveItem[]; onOpen: () => void }) {
   return (
-    <button type="button" className="unknown-dock unknown-dock-labeled" onClick={onOpen} aria-label="미확인 파일" title="미확인 파일">
+    <button type="button" className="unknown-dock unknown-dock-labeled" data-tour-id="unknown-files" onClick={onOpen} aria-label="미확인 파일" title="미확인 파일">
       <img src={BUTTON_ICON_PATHS.unknownFile} alt="" aria-hidden="true" />
       <span>미확인 파일</span>
       <strong>{items.length.toLocaleString()}</strong>
@@ -5092,6 +5127,7 @@ function FilterPanel({
 }
 
 function SettingsPanel({
+  initialOpenSection,
   settings,
   items,
   scannedFolders,
@@ -5116,6 +5152,7 @@ function SettingsPanel({
   onResetApp,
   onTestSound
 }: {
+  initialOpenSection?: SettingsInitialSection;
   settings: AppSettings;
   items: ArchiveItem[];
   scannedFolders: string[];
@@ -5244,7 +5281,7 @@ function SettingsPanel({
           <SettingsSection
             title="기본 설정"
             description="인트로, 사운드, 움직임"
-            defaultOpen
+            defaultOpen={!initialOpenSection}
             render={() => (
               <section className="tool-card tool-card-wide basic-settings-card">
                 <strong>설정</strong>
@@ -5513,6 +5550,7 @@ function SettingsPanel({
           <SettingsSection
             title="지원 형식 / 파일 직접 추가"
             description="형식별 파일 추가와 최신화 상태"
+            defaultOpen={initialOpenSection === "supported-formats"}
             render={() => (
               <SupportedFormatsPanel
                 settings={settings}
@@ -7716,7 +7754,7 @@ function HelpTour({ steps, onClose }: { steps: HelpTourStep[]; onClose: () => vo
             return { step, rect };
           })
           .filter((target): target is { step: HelpTourStep; rect: DOMRect } => Boolean(target))
-          .slice(0, nextViewport.width < 900 ? 5 : 8)
+          .slice(0, nextViewport.width < 900 ? 6 : 10)
       );
     }
 
@@ -7745,16 +7783,25 @@ function HelpTour({ steps, onClose }: { steps: HelpTourStep[]; onClose: () => vo
   const activeTarget = markerTargets.find(({ target }) => target.step.id === activeGuideId) ?? null;
 
   return createPortal(
-    <div className="help-tour-layer help-guide-layer" role="dialog" aria-modal="true" aria-label="LifeLine 전체 가이드" onMouseDown={(event) => {
+    <div className="help-tour-layer help-guide-layer" data-has-active-guide={activeGuideId ? "true" : "false"} role="dialog" aria-modal="true" aria-label="LifeLine 전체 가이드" onMouseDown={(event) => {
       if (event.target instanceof HTMLElement && event.target.classList.contains("help-guide-dim")) onClose();
     }}>
       <div className="help-guide-dim" />
+      {!activeTarget ? <span className="help-guide-intro-dim" aria-hidden="true" /> : null}
       <section className="help-guide-hero" onMouseDown={(event) => event.stopPropagation()}>
         <span>LifeLine</span>
         <p>사진, 일기, 채팅, 영상, 위치 기록을 날짜별로 모아 내 시간이 어떻게 쌓였는지 보는 개인 생애 아카이브입니다.</p>
       </section>
       {activeTarget ? (
         <>
+          <span
+            className="help-guide-focus-dim"
+            style={{
+              "--focus-x": `${activeTarget.target.rect.left + activeTarget.target.rect.width / 2}px`,
+              "--focus-y": `${activeTarget.target.rect.top + activeTarget.target.rect.height / 2}px`
+            } as CSSProperties}
+            aria-hidden="true"
+          />
           <span
             className="help-guide-target-highlight"
             style={{
@@ -7816,6 +7863,18 @@ function HelpTour({ steps, onClose }: { steps: HelpTourStep[]; onClose: () => vo
           </article>
         ))}
       </section>
+      <aside className="help-guide-legend" onMouseDown={(event) => event.stopPropagation()} aria-label="기록 종류 색 점 안내">
+        <b>색 점의 의미</b>
+        <p>시간선 아래 작은 색 점은 그 시기에 남아 있는 기록 종류를 보여줍니다.</p>
+        <p className="help-guide-legend-note">양옆 가장자리의 은은한 빛은 그 방향에 이어지는 기록이 있다는 신호입니다.</p>
+        <div>
+          <span data-kind="photo">사진/영상</span>
+          <span data-kind="diary">일기</span>
+          <span data-kind="chat">채팅</span>
+          <span data-kind="calendar">일정</span>
+          <span data-kind="music">음악</span>
+        </div>
+      </aside>
       <button type="button" className="help-guide-close" onClick={onClose}>
         닫기
       </button>
@@ -7826,7 +7885,7 @@ function HelpTour({ steps, onClose }: { steps: HelpTourStep[]; onClose: () => vo
 
 function getMainHelpGuideSteps(steps: HelpTourStep[]) {
   return steps.flatMap((step) => {
-    if (step.id === "intro" || step.id === "life-map" || step.id === "today") return [];
+    if (step.id === "intro" || step.id === "life-map") return [];
     if (step.id === "time-travel") {
       return [
         {
@@ -7867,6 +7926,13 @@ function getMainHelpGuideSteps(steps: HelpTourStep[]) {
         body: "밝고 큰 점은 기록이 많은 시기, 작은 색 점은 기록 종류를 의미합니다."
       }
     };
+    if (step.id === "today") {
+      return [{
+        ...step,
+        title: "오늘의 기억",
+        body: "오늘과 같은 날짜에 남아 있던 지난 기록을 꺼내 봅니다."
+      }];
+    }
     return [{ ...step, ...(labels[step.id] ?? {}) }];
   });
 }
@@ -7878,13 +7944,15 @@ function getHelpGuideMarkers(
   const markerSize = 28;
   const margin = 12;
   const customOffset: Record<string, { x: number; y: number }> = {
-    journey: { x: 6, y: -18 },
-    filter: { x: 8, y: -18 },
-    stats: { x: 8, y: -18 },
-    event: { x: 8, y: -18 },
-    path: { x: -12, y: -18 },
-    search: { x: -12, y: -18 },
-    settings: { x: -10, y: -18 },
+    journey: { x: -4, y: -20 },
+    filter: { x: -4, y: -20 },
+    stats: { x: -4, y: -20 },
+    event: { x: -4, y: -20 },
+    path: { x: -4, y: -20 },
+    search: { x: -4, y: -20 },
+    settings: { x: -4, y: -20 },
+    today: { x: -4, y: -20 },
+    unknown: { x: -4, y: -20 },
     timeline: { x: -markerSize / 2, y: -42 }
   };
 
@@ -7892,7 +7960,7 @@ function getHelpGuideMarkers(
     const offset = customOffset[target.step.id] ?? { x: 8, y: -18 };
     const preferredLeft = target.step.id === "timeline"
       ? target.rect.left + target.rect.width / 2 + offset.x
-      : target.rect.right + offset.x;
+      : target.rect.left + target.rect.width / 2 - markerSize / 2 + offset.x;
     const preferredTop = target.rect.top + offset.y;
 
     return {
