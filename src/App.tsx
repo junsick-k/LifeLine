@@ -3,6 +3,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
   type MouseEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type SyntheticEvent,
   useEffect,
@@ -511,6 +512,11 @@ type AppIntroState = "setup" | "intro" | "ready";
 type LifeEventScope = "major" | "minor";
 type BackDestination = "home" | "today" | "stats" | "search";
 type SettingsInitialSection = "supported-formats" | null;
+type TimelineDragState = {
+  pointerId: number;
+  startX: number;
+  startY: number;
+};
 
 type BookmarkCategory = {
   id: string;
@@ -551,6 +557,8 @@ const DEFAULT_BOOKMARK_CATEGORY_ID = "other";
 const TIMELINE_TRAVEL_POINTS_PER_PAGE = 10;
 const TIMELINE_TRAVEL_SAFE_START = 20;
 const TIMELINE_TRAVEL_SAFE_END = 80;
+const TIMELINE_DRAG_THRESHOLD_PX = 72;
+const TIMELINE_DRAG_VISUAL_LIMIT_PX = 120;
 
 function getTimelineEraNote(page: number) {
   if (page <= 0) {
@@ -1082,6 +1090,9 @@ function App() {
   const lastHoverSoundTargetRef = useRef<Element | null>(null);
   const lastHoverSoundAtRef = useRef(0);
   const timelineReturnPageRef = useRef(0);
+  const timelineDragRef = useRef<TimelineDragState | null>(null);
+  const [isTimelineDragging, setIsTimelineDragging] = useState(false);
+  const [timelineDragOffset, setTimelineDragOffset] = useState(0);
 
   useEffect(() => {
     settingsRef.current = settings;
@@ -2533,6 +2544,86 @@ function App() {
     }
   }
 
+  function canDragTimelineBackground() {
+    if (timelineView !== "line") return false;
+    if (drillTransition || isHelpOpen || isFilterOpen || isEventPanelOpen || isStatsOpen || isSettingsOpen || isPathPanelOpen) {
+      return false;
+    }
+    if (isTodayMemoriesOpen || isUnknownFilesOpen || isDayDetailCardOpen || deleteRequest) return false;
+    return canMoveCurrentTimelineUnit(-1) || canMoveCurrentTimelineUnit(1);
+  }
+
+  function isTimelineDragStartBlocked(target: EventTarget | null) {
+    if (!(target instanceof Element)) return true;
+    return Boolean(
+      target.closest(
+        "button, a, input, textarea, select, [contenteditable='true'], .time-signal, .event-branch, .event-branch-text, .timeline-travel-controls, .timeline-unit-controls"
+      )
+    );
+  }
+
+  function resetTimelineDrag(event?: ReactPointerEvent<HTMLDivElement>) {
+    const dragState = timelineDragRef.current;
+    if (event && dragState) {
+      try {
+        event.currentTarget.releasePointerCapture(dragState.pointerId);
+      } catch {
+        // Pointer capture may already be released by the browser.
+      }
+    }
+    timelineDragRef.current = null;
+    setIsTimelineDragging(false);
+    setTimelineDragOffset(0);
+  }
+
+  function handleTimelinePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!canDragTimelineBackground() || isTimelineDragStartBlocked(event.target)) return;
+
+    timelineDragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY
+    };
+    setIsTimelineDragging(true);
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Some embedded/webview environments can refuse capture; the drag still works without it.
+    }
+    event.preventDefault();
+  }
+
+  function handleTimelinePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    const dragState = timelineDragRef.current;
+    if (!dragState || event.pointerId !== dragState.pointerId) return;
+
+    const deltaX = event.clientX - dragState.startX;
+    const visualOffset = Math.max(
+      -TIMELINE_DRAG_VISUAL_LIMIT_PX,
+      Math.min(TIMELINE_DRAG_VISUAL_LIMIT_PX, deltaX)
+    );
+    setTimelineDragOffset(visualOffset);
+  }
+
+  function handleTimelinePointerUp(event: ReactPointerEvent<HTMLDivElement>) {
+    const dragState = timelineDragRef.current;
+    if (!dragState) return;
+
+    const deltaX = event.clientX - dragState.startX;
+    const deltaY = event.clientY - dragState.startY;
+    const absX = Math.abs(deltaX);
+    const absY = Math.abs(deltaY);
+
+    resetTimelineDrag(event);
+
+    if (absX < TIMELINE_DRAG_THRESHOLD_PX || absX <= absY * 1.15) return;
+
+    const offset = deltaX < 0 ? 1 : -1;
+    if (canMoveCurrentTimelineUnit(offset)) {
+      moveCurrentTimelineUnit(offset);
+    }
+  }
+
   function moveTimelineTravelPage(offset: number) {
     playAppSound(SOUND_PATHS.timelineMove, 0.46);
     setTimelineTravelPage((currentPage) => Math.max(0, Math.min(maxTimelineTravelPage, currentPage + offset)));
@@ -3083,6 +3174,7 @@ function App() {
   const shouldShowEdgeFlow = introState !== "intro" && !selectedPoint && !isDayDetailCardOpen;
   const canShowLeftFlow = shouldShowEdgeFlow && canMoveCurrentTimelineUnit(-1);
   const canShowRightFlow = shouldShowEdgeFlow && canMoveCurrentTimelineUnit(1);
+  const canDragTimeline = canDragTimelineBackground();
 
   return (
     <>
@@ -3501,9 +3593,19 @@ function App() {
                 data-drilling={drillTransition ? "true" : "false"}
                 data-expanded={isExpandedYearTimeline ? "true" : "false"}
                 data-mode={mode}
+                data-can-drag={canDragTimeline ? "true" : "false"}
+                data-dragging={isTimelineDragging ? "true" : "false"}
                 data-tour-id="timeline-area"
                 key={`${mode}-${selectedYear ?? "all"}-${selectedMonth ?? "all"}`}
                 aria-label="LifeLine timeline"
+                style={{ "--timeline-drag-offset": `${timelineDragOffset}px` } as CSSProperties}
+                onPointerDown={handleTimelinePointerDown}
+                onPointerMove={handleTimelinePointerMove}
+                onPointerUp={handleTimelinePointerUp}
+                onPointerCancel={resetTimelineDrag}
+                onPointerLeave={(event) => {
+                  if (timelineDragRef.current) resetTimelineDrag(event);
+                }}
               >
                 <svg className="timeline-ribbon-flow" viewBox="0 0 1200 120" preserveAspectRatio="none" aria-hidden="true">
                   <defs>
@@ -5396,7 +5498,7 @@ function SettingsPanel({
                         <span>{editingShortcut === action ? "새 키를 입력하세요. Esc는 취소입니다." : `${formatShortcutKey(settings.keyboardShortcuts[action])} 키 사용 중`}</span>
                       </div>
                       <kbd>{formatShortcutKey(settings.keyboardShortcuts[action])}</kbd>
-                      <button type="button" onClick={() => {
+                      <button type="button" className="shortcut-change-button" onClick={() => {
                         setEditingShortcut(action);
                         setShortcutMessage("");
                       }}>
