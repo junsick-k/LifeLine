@@ -1,5 +1,6 @@
 import {
   type CSSProperties,
+  type DragEvent as ReactDragEvent,
   type FormEvent,
   type KeyboardEvent,
   type MouseEvent,
@@ -14,6 +15,7 @@ import {
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import L, { type LayerGroup, type Map as LeafletMap, type TileLayer } from "leaflet";
 import "leaflet/dist/leaflet.css";
@@ -517,6 +519,10 @@ type TimelineDragState = {
   startX: number;
   startY: number;
 };
+type DroppedFileWithPath = File & {
+  path?: string;
+  webkitRelativePath?: string;
+};
 
 type BookmarkCategory = {
   id: string;
@@ -559,6 +565,9 @@ const TIMELINE_TRAVEL_SAFE_START = 20;
 const TIMELINE_TRAVEL_SAFE_END = 80;
 const TIMELINE_DRAG_THRESHOLD_PX = 72;
 const TIMELINE_DRAG_VISUAL_LIMIT_PX = 120;
+const TIMELINE_DRAG_EDGE_LIMIT_PX = 34;
+const TIMELINE_DRAG_EDGE_RESISTANCE = 0.22;
+const TIMELINE_DRAG_OVER_THRESHOLD_RESISTANCE = 0.45;
 
 function getTimelineEraNote(page: number) {
   if (page <= 0) {
@@ -1039,6 +1048,8 @@ function App() {
   const [startupNotice, setStartupNotice] = useState("");
   const [isScanning, setIsScanning] = useState(false);
   const [isPathPanelOpen, setIsPathPanelOpen] = useState(false);
+  const [isPathDropActive, setIsPathDropActive] = useState(false);
+  const [droppedRecordPaths, setDroppedRecordPaths] = useState<string[]>([]);
   const [scanProgress, setScanProgress] = useState<ScanProgress | null>(null);
   const [analysisProgress, setAnalysisProgress] = useState<AnalysisProgress | null>(null);
   const [transitionDirection, setTransitionDirection] = useState<TransitionDirection>("forward");
@@ -1049,7 +1060,8 @@ function App() {
   const [isEventPanelOpen, setIsEventPanelOpen] = useState(false);
   const [isStatsOpen, setIsStatsOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [settingsInitialSection, setSettingsInitialSection] = useState<SettingsInitialSection>(null);
+  const [isSupportedFormatsOpen, setIsSupportedFormatsOpen] = useState(false);
+  const [selectedSupportedFormatId, setSelectedSupportedFormatId] = useState("photo");
   const [isHelpOpen, setIsHelpOpen] = useState(false);
   const [isTodayMemoriesOpen, setIsTodayMemoriesOpen] = useState(false);
   const [isUnknownFilesOpen, setIsUnknownFilesOpen] = useState(false);
@@ -1412,6 +1424,53 @@ function App() {
     };
   }, [isPathPanelOpen]);
 
+  useEffect(() => {
+    if (!isPathPanelOpen) {
+      setIsPathDropActive(false);
+      return;
+    }
+
+    let isDisposed = false;
+    let disposeDragDrop: (() => void) | null = null;
+
+    getCurrentWebview()
+      .onDragDropEvent(async (event) => {
+        if (isDisposed) return;
+
+        if (event.payload.type === "enter" || event.payload.type === "over") {
+          setIsPathDropActive(true);
+          return;
+        }
+
+        if (event.payload.type === "leave") {
+          setIsPathDropActive(false);
+          return;
+        }
+
+        if (event.payload.type === "drop") {
+          setIsPathDropActive(false);
+          stageDroppedRecordPaths(event.payload.paths);
+        }
+      })
+      .then((unlisten) => {
+        if (isDisposed) {
+          unlisten();
+          return;
+        }
+
+        disposeDragDrop = unlisten;
+      })
+      .catch(() => {
+        // Tauri drag/drop events are unavailable in browser preview; HTML drop remains as fallback.
+      });
+
+    return () => {
+      isDisposed = true;
+      disposeDragDrop?.();
+      setIsPathDropActive(false);
+    };
+  }, [isPathPanelOpen, items, scannedFolders, settings.diaryPatterns]);
+
   const displayItems = useMemo(() => items.filter((item) => isArchiveItemVisibleToday(item, todayDate)), [items, todayDate]);
   const displayLifeEvents = useMemo(() => lifeEvents.filter((event) => isDateVisibleToday(event.date, todayDate)), [lifeEvents, todayDate]);
   const shouldPrepareFilterTargets = isFilterOpen || filter.detailTarget.length > 0 || filter.detailTargets.length > 0;
@@ -1556,6 +1615,7 @@ function App() {
     !isFilterOpen &&
     !isEventPanelOpen &&
     !isSettingsOpen &&
+    !isSupportedFormatsOpen &&
     !isHelpOpen &&
     !isTodayMemoriesOpen &&
     !isStatsOpen &&
@@ -1644,6 +1704,7 @@ function App() {
     isLifeMapMode,
     isPathPanelOpen,
     isSettingsOpen,
+    isSupportedFormatsOpen,
     isStatsOpen,
     isTodayMemoriesOpen,
     isUnknownFilesOpen,
@@ -1680,6 +1741,10 @@ function App() {
     }
     if (isSettingsOpen) {
       setIsSettingsOpen(false);
+      return true;
+    }
+    if (isSupportedFormatsOpen) {
+      setIsSupportedFormatsOpen(false);
       return true;
     }
     if (isHelpOpen) {
@@ -2100,7 +2165,23 @@ function App() {
 
     if (typeof selected === "string") {
       setScanPath(selected);
+      stageDroppedRecordPaths([selected]);
+      return;
       setStatus("폴더를 선택했습니다. 적용을 누르면 시간선에 기록이 올라갑니다.");
+    }
+  }
+
+  async function chooseRecordFiles() {
+    const selected = await open({
+      directory: false,
+      multiple: true,
+      title: "LifeLine 기록 파일 선택"
+    });
+
+    if (Array.isArray(selected)) {
+      stageDroppedRecordPaths(selected);
+    } else if (typeof selected === "string") {
+      stageDroppedRecordPaths([selected]);
     }
   }
 
@@ -2108,6 +2189,7 @@ function App() {
     setIsPathPanelOpen((isOpen) => {
       if (!isOpen) {
         setScanPath("");
+        setDroppedRecordPaths([]);
       }
 
       return !isOpen;
@@ -2116,12 +2198,196 @@ function App() {
 
   function openSupportedFormatsFromPathPanel() {
     setIsPathPanelOpen(false);
-    setSettingsInitialSection("supported-formats");
-    setIsSettingsOpen(true);
+    setIsSupportedFormatsOpen(true);
   }
 
-  async function applyScanPath() {
-    const trimmedPath = scanPath.trim();
+  function getDroppedRecordPaths(dataTransfer: DataTransfer) {
+    const paths = Array.from(dataTransfer.files)
+      .map((file) => {
+        const droppedFile = file as DroppedFileWithPath;
+        return droppedFile.path || droppedFile.webkitRelativePath || "";
+      })
+      .filter(Boolean);
+
+    return [...new Set(paths)];
+  }
+
+  function looksLikeDirectoryPath(path: string) {
+    const lastSegment = path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+    return !/\.[^\\/.\s]{1,12}$/.test(lastSegment);
+  }
+
+  function stageDroppedRecordPaths(paths: string[]) {
+    const uniquePaths = [...new Set(paths.filter(Boolean))];
+
+    if (uniquePaths.length === 0) {
+      setStatus("드롭한 항목의 실제 경로를 읽지 못했습니다. 특정 파일만 추가하기 또는 폴더 선택을 사용해주세요.");
+      return;
+    }
+
+    setDroppedRecordPaths((currentPaths) => {
+      const currentSet = new Set(currentPaths);
+      const nextPaths = [...currentPaths, ...uniquePaths.filter((path) => !currentSet.has(path))];
+      const addedCount = nextPaths.length - currentPaths.length;
+      const duplicateCount = uniquePaths.length - addedCount;
+      const duplicateText = duplicateCount > 0 ? ` 중복 ${duplicateCount.toLocaleString()}개는 제외했습니다.` : "";
+      setStatus(`${addedCount.toLocaleString()}개 항목을 대기 목록에 추가했습니다.${duplicateText} 확인 후 추가 버튼을 눌러주세요.`);
+      return nextPaths;
+    });
+    return;
+    setStatus(`${uniquePaths.length.toLocaleString()}개 항목을 드롭했습니다. 확인 후 추가 버튼을 눌러주세요.`);
+  }
+
+  function removeDroppedRecordPath(path: string) {
+    setDroppedRecordPaths((currentPaths) => currentPaths.filter((currentPath) => currentPath !== path));
+  }
+
+  async function importDroppedFilePaths(paths: string[]) {
+    if (paths.length === 0) return;
+
+    setStatus("드롭한 파일을 가져오는 중입니다.");
+    setDirectImportProgress({
+      title: "드롭한 파일",
+      total: paths.length,
+      processed: 0,
+      currentPath: paths[0] ?? "",
+      addedCount: 0,
+      skippedCount: 0,
+      errorCount: 0,
+      isComplete: false,
+      fileReports: createPendingImportFileReports(paths)
+    });
+
+    try {
+      const previousItems = items;
+      const previousPaths = new Set(previousItems.map((item) => item.path));
+      const result = await invoke<ScanResult>("scan_files", {
+        paths,
+        diaryPatterns: settings.diaryPatterns
+      });
+      const scannedItems = result.items;
+      const pendingDiaryCount = getPendingDiarySources(scannedItems).length;
+      const nextItems = mergeArchiveItems(items, scannedItems);
+      const addedCount = Math.max(0, nextItems.length - items.length);
+      const skippedCount = Math.max(0, scannedItems.length - addedCount);
+      const errorCount = result.log.filter((entry) => entry.status === "failed").length;
+      const unknownCount = result.log.filter((entry) => entry.status === "unknown").length;
+      const importedItems = nextItems.filter((item) => !previousPaths.has(item.path) && scannedItems.some((scannedItem) => scannedItem.path === item.path));
+      const fileReports = buildDirectImportFileReports(paths, previousItems, scannedItems, result.log, "file");
+      const importRecordId = importedItems.length > 0 ? createDirectImportId() : undefined;
+
+      setItems(nextItems);
+      setScanLog((currentLog) => [...result.log, ...currentLog].slice(0, 500));
+      if (importedItems.length > 0) {
+        setDirectImports((currentImports) => [
+          createDirectImportRecord({
+            id: importRecordId,
+            title: "드롭한 파일",
+            formatId: "dropped-files",
+            sourceType: "direct_add",
+            mode: "file",
+            sourcePaths: paths,
+            items: importedItems,
+            addedCount,
+            skippedCount,
+            errorCount
+          }),
+          ...currentImports
+        ].slice(0, 80));
+      }
+      setFilter(EMPTY_FILTER);
+      setSearchQuery("");
+      setSearchHits([]);
+      setSearchError(null);
+      setIsSearchLoading(false);
+      setTransitionDirection("forward");
+      setDrillTransition(null);
+      setMode("year");
+      setTimelineView("line");
+      setSelectedYear(null);
+      setSelectedMonth(null);
+      setSelectedPoint(null);
+      setBackDestination(null);
+      await persistArchiveState(scannedFoldersRef.current, nextItems);
+      startDiaryAnalysis(scannedItems);
+      setDirectImportProgress({
+        title: "드롭한 파일",
+        total: paths.length,
+        processed: paths.length,
+        currentPath: paths[paths.length - 1] ?? "",
+        addedCount,
+        skippedCount,
+        errorCount,
+        unknownCount,
+        recordRange: getRecordDateRange(importedItems.length > 0 ? importedItems : scannedItems),
+        importRecordId,
+        isComplete: true,
+        fileReports
+      });
+
+      showTemporaryStatus(
+        addedCount === 0
+          ? `드롭한 파일에서 새로 추가된 기록이 없습니다.${skippedCount > 0 ? ` 중복으로 보이는 기록 ${skippedCount.toLocaleString()}개는 제외했습니다.` : ""}`
+          : `드롭한 파일에서 기록 ${addedCount.toLocaleString()}개를 추가했습니다.${pendingDiaryCount > 0 ? ` PDF 일기 ${pendingDiaryCount.toLocaleString()}개는 이어서 분석합니다.` : ""}`
+      );
+      window.setTimeout(() => setDirectImportProgress(null), 12000);
+    } catch (error) {
+      setDirectImportProgress({
+        title: "드롭한 파일",
+        total: paths.length,
+        processed: paths.length,
+        currentPath: paths[paths.length - 1] ?? "",
+        addedCount: 0,
+        skippedCount: 0,
+        errorCount: 1,
+        isComplete: true,
+        fileReports: paths.map((path) => ({
+          path,
+          status: "failed",
+          addedCount: 0,
+          skippedCount: 0,
+          errorCount: 1,
+          message: error instanceof Error ? error.message : String(error)
+        }))
+      });
+      setStatus(error instanceof Error ? error.message : String(error));
+      window.setTimeout(() => setDirectImportProgress(null), 8000);
+    }
+  }
+
+  async function handlePathPanelDrop(event: ReactDragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    setIsPathDropActive(false);
+
+    const droppedPaths = getDroppedRecordPaths(event.dataTransfer);
+    stageDroppedRecordPaths(droppedPaths);
+  }
+
+  async function handleDroppedRecordPaths(droppedPaths: string[]) {
+    if (droppedPaths.length === 0) {
+      setStatus("드롭한 항목의 실제 경로를 읽지 못했습니다. 폴더 선택 또는 특정 파일만 추가하기를 사용해주세요.");
+      return;
+    }
+
+    const directoryPaths = droppedPaths.filter(looksLikeDirectoryPath);
+    const filePaths = droppedPaths.filter((path) => !looksLikeDirectoryPath(path));
+
+    if (directoryPaths.length > 0) {
+      const firstDirectory = directoryPaths[0];
+      setScanPath(firstDirectory);
+      await applyScanPath(firstDirectory);
+    }
+
+    if (filePaths.length > 0) {
+      await importDroppedFilePaths(filePaths);
+    }
+
+    setDroppedRecordPaths([]);
+  }
+
+  async function applyScanPath(pathOverride?: string) {
+    const trimmedPath = (pathOverride ?? scanPath).trim();
     const normalizedPath = normalizeFolderPath(trimmedPath);
 
     if (!trimmedPath) {
@@ -2546,7 +2812,7 @@ function App() {
 
   function canDragTimelineBackground() {
     if (timelineView !== "line") return false;
-    if (drillTransition || isHelpOpen || isFilterOpen || isEventPanelOpen || isStatsOpen || isSettingsOpen || isPathPanelOpen) {
+    if (drillTransition || isHelpOpen || isFilterOpen || isEventPanelOpen || isStatsOpen || isSettingsOpen || isSupportedFormatsOpen || isPathPanelOpen) {
       return false;
     }
     if (isTodayMemoriesOpen || isUnknownFilesOpen || isDayDetailCardOpen || deleteRequest) return false;
@@ -2598,10 +2864,19 @@ function App() {
     if (!dragState || event.pointerId !== dragState.pointerId) return;
 
     const deltaX = event.clientX - dragState.startX;
-    const visualOffset = Math.max(
-      -TIMELINE_DRAG_VISUAL_LIMIT_PX,
-      Math.min(TIMELINE_DRAG_VISUAL_LIMIT_PX, deltaX)
-    );
+    const dragDirection = deltaX < 0 ? 1 : -1;
+    const canMoveTowardDrag = canMoveCurrentTimelineUnit(dragDirection);
+    const dragSign = deltaX < 0 ? -1 : 1;
+    const dragDistance = Math.abs(deltaX);
+    const resistedDistance = canMoveTowardDrag
+      ? Math.min(
+          TIMELINE_DRAG_VISUAL_LIMIT_PX,
+          dragDistance <= TIMELINE_DRAG_THRESHOLD_PX
+            ? dragDistance
+            : TIMELINE_DRAG_THRESHOLD_PX + (dragDistance - TIMELINE_DRAG_THRESHOLD_PX) * TIMELINE_DRAG_OVER_THRESHOLD_RESISTANCE
+        )
+      : Math.min(TIMELINE_DRAG_EDGE_LIMIT_PX, dragDistance * TIMELINE_DRAG_EDGE_RESISTANCE);
+    const visualOffset = dragSign * resistedDistance;
     setTimelineDragOffset(visualOffset);
   }
 
@@ -3200,7 +3475,23 @@ function App() {
           </button>
 
           {isPathPanelOpen ? (
-            <div className="path-panel">
+            <div
+              className="path-panel"
+              data-drop-active={isPathDropActive ? "true" : "false"}
+              onDragEnter={(event) => {
+                event.preventDefault();
+                setIsPathDropActive(true);
+              }}
+              onDragOver={(event) => {
+                event.preventDefault();
+                setIsPathDropActive(true);
+              }}
+              onDragLeave={(event) => {
+                if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+                setIsPathDropActive(false);
+              }}
+              onDrop={handlePathPanelDrop}
+            >
               <div className="path-panel-head">
                 <div>
                   <p className="kicker">IMPORT</p>
@@ -3215,6 +3506,66 @@ function App() {
                 사진, 일기, 채팅 파일을 모아둔 폴더를 선택해주세요. 지원하지 않는 파일은 자동으로 제외되고, 이미 들어온 기록은 중복으로 추가되지 않습니다.
               </div>
               <label htmlFor="scan-path">추가할 기록 폴더</label>
+              <div className="path-drop-zone" aria-label="기록 파일 또는 폴더 드롭 영역">
+                <span>+</span>
+                <strong>파일이나 폴더를 여기에 놓기</strong>
+                <small>지원 형식만 가져오고, 이미 들어온 기록은 중복으로 제외합니다.</small>
+              </div>
+              <div className="path-pick-actions">
+                <button type="button" onClick={chooseFolder}>
+                  폴더 선택
+                </button>
+                <button type="button" className="ghost-button" onClick={chooseRecordFiles}>
+                  파일 선택
+                </button>
+              </div>
+              {droppedRecordPaths.length > 0 ? (
+                <div className="path-drop-preview">
+                  <div>
+                    <strong>드롭한 항목</strong>
+                    <span>{droppedRecordPaths.length.toLocaleString()}개 항목이 추가 대기 중입니다.</span>
+                  </div>
+                  <ul>
+                    {droppedRecordPaths.map((path) => (
+                      <li key={path}>
+                        <span>{getPathFileName(path)}</span>
+                        <button type="button" onClick={() => removeDroppedRecordPath(path)} disabled={isScanning} aria-label={`${getPathFileName(path)} 제거`}>
+                          ×
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="path-drop-preview-actions">
+                    <button type="button" onClick={() => handleDroppedRecordPaths(droppedRecordPaths)} disabled={isScanning}>
+                      {isScanning ? "추가 중" : "드롭한 항목 추가"}
+                    </button>
+                    <button type="button" className="ghost-button" onClick={() => setDroppedRecordPaths([])} disabled={isScanning}>
+                      비우기
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+              <details className="path-advanced-entry">
+                <summary>직접 경로 입력</summary>
+                <div className="path-picker-row">
+                  <input
+                    value={scanPath}
+                    onChange={(event) => setScanPath(event.target.value)}
+                    placeholder="기록 폴더 경로"
+                  />
+                  <button type="button" className="ghost-button" onClick={chooseFolder}>
+                    폴더 찾기
+                  </button>
+                </div>
+                <div className="path-actions">
+                  <button type="button" onClick={() => applyScanPath()} disabled={isScanning}>
+                    {isScanning ? "적용 중" : "경로 적용"}
+                  </button>
+                </div>
+              </details>
+              <button type="button" className="path-format-help-button" onClick={openSupportedFormatsFromPathPanel}>
+                지원 형식과 가져오는 법 보기
+              </button>
               <div className="path-picker-row">
                 <input
                   id="scan-path"
@@ -3227,7 +3578,7 @@ function App() {
                 </button>
               </div>
               <div className="path-actions">
-                <button type="button" onClick={applyScanPath} disabled={isScanning}>
+                <button type="button" onClick={() => applyScanPath()} disabled={isScanning}>
                   {isScanning ? "적용 중" : "적용"}
                 </button>
               </div>
@@ -3342,7 +3693,6 @@ function App() {
 
       {isSettingsOpen ? (
         <SettingsPanel
-          initialOpenSection={settingsInitialSection}
           settings={settings}
           items={displayItems}
           scannedFolders={scannedFolders}
@@ -3351,10 +3701,7 @@ function App() {
           recordTags={recordTags}
           removedRecords={removedRecords}
           directImports={directImports}
-          onClose={() => {
-            setIsSettingsOpen(false);
-            setSettingsInitialSection(null);
-          }}
+          onClose={() => setIsSettingsOpen(false)}
           onSettingsChange={(partialSettings) => setSettings((currentSettings) => ({ ...currentSettings, ...partialSettings }))}
           onExportBackup={exportBackup}
           onImportBackup={importBackup}
@@ -3370,6 +3717,33 @@ function App() {
           onResetApp={resetLifeLineToFirstRun}
           onTestSound={(path, volume) => playAppSound(path, volume)}
         />
+      ) : null}
+
+      {isSupportedFormatsOpen ? (
+        <div
+          className="filter-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setIsSupportedFormatsOpen(false);
+            }
+          }}
+        >
+          <section className="filter-panel settings-panel supported-formats-standalone-modal" role="dialog" aria-modal="true" aria-label="지원 형식과 가져오는 법">
+            <button type="button" className="panel-close" onClick={() => setIsSupportedFormatsOpen(false)} aria-label="닫기">
+              닫기
+            </button>
+            <SupportedFormatsPanel
+              settings={settings}
+              items={displayItems}
+              directImports={directImports}
+              selectedId={selectedSupportedFormatId}
+              onSelect={setSelectedSupportedFormatId}
+              onToggleHint={(id) => toggleFreshnessHint(settings, (partialSettings) => setSettings((currentSettings) => ({ ...currentSettings, ...partialSettings })), id)}
+              onImportCalendarIcs={importCalendarIcs}
+              onImportSupportedFiles={importSupportedFiles}
+            />
+          </section>
+        </div>
       ) : null}
 
       {isHelpOpen ? <HelpTour steps={HELP_TOUR_STEPS} onClose={() => setIsHelpOpen(false)} /> : null}
@@ -5229,7 +5603,6 @@ function FilterPanel({
 }
 
 function SettingsPanel({
-  initialOpenSection,
   settings,
   items,
   scannedFolders,
@@ -5254,7 +5627,6 @@ function SettingsPanel({
   onResetApp,
   onTestSound
 }: {
-  initialOpenSection?: SettingsInitialSection;
   settings: AppSettings;
   items: ArchiveItem[];
   scannedFolders: string[];
@@ -5383,7 +5755,7 @@ function SettingsPanel({
           <SettingsSection
             title="기본 설정"
             description="인트로, 사운드, 움직임"
-            defaultOpen={!initialOpenSection}
+            defaultOpen={true}
             render={() => (
               <section className="tool-card tool-card-wide basic-settings-card">
                 <strong>설정</strong>
@@ -5652,7 +6024,7 @@ function SettingsPanel({
           <SettingsSection
             title="지원 형식 / 파일 직접 추가"
             description="형식별 파일 추가와 최신화 상태"
-            defaultOpen={initialOpenSection === "supported-formats"}
+            defaultOpen={false}
             render={() => (
               <SupportedFormatsPanel
                 settings={settings}
@@ -6072,7 +6444,7 @@ function BookmarkCategorySelect({
               <span>{category.name}</span>
             </button>
           ))}
-        </div>
+          </div>
       ) : null}
     </div>
   );
@@ -6394,6 +6766,7 @@ function DayDetail({
   const diarySectionRef = useRef<HTMLDivElement>(null);
   const recordsSectionRef = useRef<HTMLDivElement>(null);
   const mediaSectionRef = useRef<HTMLDivElement>(null);
+  const selectedDetailHeadRef = useRef<HTMLDivElement>(null);
 
   const filteredItems = useMemo(() => {
     if (activeDetailCard?.id === "media") return displayItems.filter((item) => item.kind === "photo" || item.kind === "video");
@@ -6585,7 +6958,7 @@ function DayDetail({
     if (chip.kind) setActiveKind(chip.kind);
 
     window.setTimeout(() => {
-      const target = getDaySectionElement(chip.section);
+      const target = selectedDetailHeadRef.current ?? getDaySectionElement(chip.section);
       target?.scrollIntoView({ behavior: "smooth", block: "start" });
       setHighlightedSection(chip.section);
       window.setTimeout(() => setHighlightedSection(null), 900);
@@ -6946,7 +7319,8 @@ function DayDetail({
       </section>
 
       {activeDetailCard && !isEventFormOpen ? (
-        <div className="day-selected-detail-head">
+        <>
+          <div className="day-selected-detail-head" key={activeDetailCard.id} ref={selectedDetailHeadRef} data-section={activeDetailCard.section}>
           <div>
             <span>열어둔 기록</span>
             <strong>{activeDetailCard.label}</strong>
@@ -6970,7 +7344,16 @@ function DayDetail({
           >
             닫기
           </button>
-        </div>
+          </div>
+          <label className="day-detail-search day-detail-search-sticky">
+            <span>이 날짜에서 검색</span>
+            <input
+              value={dayDetailQuery}
+              onChange={(event) => setDayDetailQuery(event.target.value)}
+              placeholder="현재 기록 안에서 찾기"
+            />
+          </label>
+        </>
       ) : null}
 
       {false && canOpenLocationMap ? (
@@ -7883,6 +8266,7 @@ function HelpTour({ steps, onClose }: { steps: HelpTourStep[]; onClose: () => vo
 
   const markerTargets = getHelpGuideMarkers(targets, viewport);
   const activeTarget = markerTargets.find(({ target }) => target.step.id === activeGuideId) ?? null;
+  const activeSpotlightRadius = activeTarget ? Math.min(34, Math.max(18, activeTarget.target.rect.height / 2 + 8)) : 24;
 
   return createPortal(
     <div className="help-tour-layer help-guide-layer" data-has-active-guide={activeGuideId ? "true" : "false"} role="dialog" aria-modal="true" aria-label="LifeLine 전체 가이드" onMouseDown={(event) => {
@@ -7899,8 +8283,11 @@ function HelpTour({ steps, onClose }: { steps: HelpTourStep[]; onClose: () => vo
           <span
             className="help-guide-focus-dim"
             style={{
-              "--focus-x": `${activeTarget.target.rect.left + activeTarget.target.rect.width / 2}px`,
-              "--focus-y": `${activeTarget.target.rect.top + activeTarget.target.rect.height / 2}px`
+              left: `${Math.max(10, activeTarget.target.rect.left - 10)}px`,
+              top: `${Math.max(10, activeTarget.target.rect.top - 10)}px`,
+              width: `${activeTarget.target.rect.width + 20}px`,
+              height: `${activeTarget.target.rect.height + 20}px`,
+              "--spotlight-radius": `${activeSpotlightRadius}px`
             } as CSSProperties}
             aria-hidden="true"
           />
@@ -7910,8 +8297,9 @@ function HelpTour({ steps, onClose }: { steps: HelpTourStep[]; onClose: () => vo
               left: `${Math.max(12, activeTarget.target.rect.left - 8)}px`,
               top: `${Math.max(12, activeTarget.target.rect.top - 8)}px`,
               width: `${activeTarget.target.rect.width + 16}px`,
-              height: `${activeTarget.target.rect.height + 16}px`
-            }}
+              height: `${activeTarget.target.rect.height + 16}px`,
+              "--spotlight-radius": `${activeSpotlightRadius}px`
+            } as CSSProperties}
             aria-hidden="true"
           />
           <svg className="help-tour-line help-guide-lines" viewBox={`0 0 ${viewport.width} ${viewport.height}`} aria-hidden="true">

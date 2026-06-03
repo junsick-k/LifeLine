@@ -966,6 +966,267 @@ h2 {
   line-height: 1.55;
 }
 
+.path-panel-note,
+.path-panel > label,
+.path-panel > .path-picker-row,
+.path-panel > .path-actions,
+.path-panel-guide {
+  display: none;
+}
+
+.path-pick-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: -4px 0 16px;
+}
+
+.path-pick-actions button,
+.path-format-help-button,
+.path-advanced-entry summary {
+  display: inline-flex;
+  min-height: 42px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(142, 206, 146, 0.26);
+  border-radius: 999px;
+  padding: 10px 14px;
+  color: rgba(238, 255, 232, 0.94);
+  background:
+    radial-gradient(circle at 18% 0%, rgba(61, 190, 101, 0.16), transparent 7rem),
+    rgba(14, 32, 20, 0.68);
+  box-shadow:
+    0 14px 32px rgba(0, 0, 0, 0.18),
+    inset 0 0 18px rgba(126, 206, 137, 0.025);
+  font-weight: 950;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+
+.path-pick-actions .ghost-button {
+  border-color: rgba(228, 179, 99, 0.18);
+  color: rgba(248, 232, 198, 0.9);
+  background:
+    radial-gradient(circle at 20% 0%, rgba(228, 179, 99, 0.12), transparent 7rem),
+    rgba(255, 255, 255, 0.055);
+}
+
+.path-format-help-button {
+  width: 100%;
+  margin: 4px 0 0;
+  border-color: rgba(228, 179, 99, 0.16);
+  color: rgba(248, 232, 198, 0.88);
+  background: rgba(228, 179, 99, 0.055);
+}
+
+.path-advanced-entry {
+  margin: 6px 0 12px;
+  border: 1px solid rgba(228, 179, 99, 0.1);
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.025);
+  overflow: hidden;
+}
+
+.path-advanced-entry summary {
+  min-height: 40px;
+  border: 0;
+  border-radius: 0;
+  justify-content: space-between;
+  color: rgba(239, 247, 232, 0.72);
+  background: rgba(255, 255, 255, 0.035);
+  cursor: pointer;
+  list-style: none;
+}
+
+.path-advanced-entry summary::-webkit-details-marker {
+  display: none;
+}
+
+.path-advanced-entry summary::after {
+  content: "⌄";
+  color: rgba(228, 179, 99, 0.7);
+  font-size: 0.95rem;
+}
+
+.path-advanced-entry[open] summary::after {
+  transform: rotate(180deg);
+}
+
+.path-advanced-entry .path-picker-row,
+.path-advanced-entry .path-actions {
+  margin: 12px;
+}
+
+.path-drop-zone {
+  display: grid;
+  place-items: center;
+  gap: 6px;
+  margin: 0 0 16px;
+  min-height: 138px;
+  border: 1px dashed rgba(142, 206, 146, 0.34);
+  border-radius: 24px;
+  padding: 18px;
+  color: rgba(222, 248, 213, 0.76);
+  background:
+    radial-gradient(circle at 50% 34%, rgba(37, 168, 84, 0.16), transparent 8rem),
+    linear-gradient(135deg, rgba(142, 206, 146, 0.07), rgba(255, 255, 255, 0.025));
+  box-shadow:
+    inset 0 0 34px rgba(126, 206, 137, 0.035),
+    0 0 26px rgba(126, 206, 137, 0.055);
+  text-align: center;
+  transition:
+    border-color 180ms ease,
+    background 180ms ease,
+    box-shadow 180ms ease,
+    transform 180ms ease;
+}
+
+.path-drop-zone span {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  border-radius: 999px;
+  color: #061109;
+  background: rgba(61, 190, 101, 0.92);
+  box-shadow:
+    0 0 0 8px rgba(61, 190, 101, 0.08),
+    0 0 28px rgba(61, 190, 101, 0.2);
+  font-size: 1.55rem;
+  font-weight: 950;
+  line-height: 1;
+}
+
+.path-drop-zone strong {
+  color: rgba(244, 255, 234, 0.95);
+  font-size: 1rem;
+  font-weight: 950;
+}
+
+.path-drop-zone small {
+  max-width: 420px;
+  color: rgba(239, 247, 232, 0.54);
+  font-size: 0.78rem;
+  font-weight: 760;
+  line-height: 1.45;
+}
+
+.path-panel[data-drop-active="true"] .path-drop-zone {
+  border-color: rgba(110, 226, 137, 0.78);
+  background:
+    radial-gradient(circle at 50% 34%, rgba(61, 190, 101, 0.26), transparent 9rem),
+    linear-gradient(135deg, rgba(142, 206, 146, 0.14), rgba(255, 255, 255, 0.04));
+  box-shadow:
+    inset 0 0 42px rgba(126, 206, 137, 0.08),
+    0 0 42px rgba(61, 190, 101, 0.18);
+  transform: translateY(-1px);
+}
+
+.path-drop-preview {
+  display: grid;
+  gap: 12px;
+  margin: -4px 0 16px;
+  border: 1px solid rgba(142, 206, 146, 0.24);
+  border-radius: 22px;
+  padding: 14px;
+  background:
+    radial-gradient(circle at 8% 0%, rgba(61, 190, 101, 0.14), transparent 11rem),
+    rgba(255, 255, 255, 0.032);
+}
+
+.path-drop-preview > div:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.path-drop-preview strong {
+  color: rgba(244, 255, 234, 0.94);
+  font-size: 0.96rem;
+  font-weight: 950;
+}
+
+.path-drop-preview span,
+.path-drop-preview li {
+  color: rgba(239, 247, 232, 0.58);
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+.path-drop-preview ul {
+  display: grid;
+  gap: 6px;
+  max-height: 142px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.path-drop-preview li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.045);
+  border-radius: 12px;
+  padding: 6px 7px 6px 9px;
+  background: rgba(3, 7, 6, 0.32);
+}
+
+.path-drop-preview li span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.path-drop-preview li button {
+  display: inline-grid;
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border: 1px solid rgba(228, 179, 99, 0.14);
+  border-radius: 999px;
+  padding: 0;
+  color: rgba(248, 232, 198, 0.84);
+  background: rgba(228, 179, 99, 0.06);
+  font-size: 1rem;
+  font-weight: 950;
+  line-height: 1;
+}
+
+.path-drop-preview li button:hover {
+  border-color: rgba(228, 179, 99, 0.32);
+  color: #ffe1a3;
+  background: rgba(228, 179, 99, 0.12);
+}
+
+.path-drop-preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.path-drop-preview-actions button {
+  border: 1px solid rgba(142, 206, 146, 0.28);
+  border-radius: 999px;
+  padding: 9px 13px;
+  color: rgba(238, 255, 232, 0.94);
+  background: rgba(61, 190, 101, 0.16);
+  font-weight: 950;
+}
+
+.path-drop-preview-actions .ghost-button {
+  border-color: rgba(228, 179, 99, 0.14);
+  color: rgba(248, 232, 198, 0.86);
+  background: rgba(228, 179, 99, 0.055);
+}
+
 .path-panel label {
   display: block;
   margin-bottom: 9px;
@@ -1130,6 +1391,11 @@ h2 {
   box-shadow:
     0 12px 30px rgba(0, 0, 0, 0.18),
     0 0 20px rgba(126, 206, 137, 0.08);
+}
+
+.path-panel .path-advanced-entry,
+.path-panel .path-panel-guide {
+  display: none !important;
 }
 
 .scanned-folders {
@@ -2055,6 +2321,31 @@ h2 {
 
 .supported-format-modal {
   width: min(720px, 100%);
+}
+
+.supported-formats-standalone-modal {
+  position: relative;
+  width: min(1060px, calc(100vw - 44px));
+  max-height: calc(100vh - 44px);
+  overflow: auto;
+}
+
+.supported-formats-standalone-modal > .panel-close {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  z-index: 2;
+  border: 1px solid rgba(228, 179, 99, 0.2);
+  border-radius: 999px;
+  padding: 9px 14px;
+  color: rgba(248, 232, 198, 0.9);
+  background: rgba(228, 179, 99, 0.08);
+  font-weight: 950;
+}
+
+.supported-formats-standalone-modal > .panel-close:hover {
+  border-color: rgba(228, 179, 99, 0.36);
+  background: rgba(228, 179, 99, 0.14);
 }
 
 .supported-format-picker {
@@ -5048,28 +5339,53 @@ h2 {
 
 .help-guide-focus-dim {
   position: absolute;
-  inset: 0;
   z-index: 1;
-  background:
-    radial-gradient(circle 12.5rem at var(--focus-x, 50%) var(--focus-y, 50%), transparent 0 48%, rgba(0, 0, 0, 0.08) 62%, rgba(0, 0, 0, 0.46) 100%),
-    rgba(0, 0, 0, 0.18);
+  border-radius: var(--spotlight-radius, 24px);
+  background: transparent;
+  box-shadow:
+    0 0 0 9999px rgba(0, 0, 0, 0.54),
+    0 0 42px rgba(0, 0, 0, 0.22);
   backdrop-filter: none;
   pointer-events: none;
+  animation: helpGuideSpotlightSettle 180ms ease both;
+  transition:
+    left 180ms ease,
+    top 180ms ease,
+    width 180ms ease,
+    height 180ms ease,
+    border-radius 180ms ease;
 }
 
 .help-guide-target-highlight {
   position: absolute;
   z-index: 2;
   border: 1px solid rgba(255, 226, 168, 0.42);
-  border-radius: 999px;
-  background:
-    radial-gradient(circle at 50% 50%, rgba(255, 236, 188, 0.07), rgba(228, 179, 99, 0.025) 56%, transparent 76%);
+  border-radius: var(--spotlight-radius, 24px);
+  background: transparent;
   box-shadow:
     0 0 0 2px rgba(255, 236, 188, 0.1),
-    0 0 42px rgba(228, 179, 99, 0.44),
-    0 0 86px rgba(248, 232, 198, 0.12),
-    inset 0 0 26px rgba(255, 225, 160, 0.14);
+    0 0 38px rgba(228, 179, 99, 0.5),
+    0 0 78px rgba(248, 232, 198, 0.14),
+    inset 0 0 20px rgba(255, 225, 160, 0.1);
   pointer-events: none;
+  transition:
+    left 180ms ease,
+    top 180ms ease,
+    width 180ms ease,
+    height 180ms ease,
+    border-radius 180ms ease;
+}
+
+@keyframes helpGuideSpotlightSettle {
+  0% {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 .help-guide-marker {
@@ -8189,6 +8505,8 @@ h2 {
 
 .day-feature-card,
 .day-record-nav-card {
+  position: relative;
+  isolation: isolate;
   min-height: 88px;
   border: 1px solid rgba(228, 179, 99, 0.13);
   border-radius: 20px;
@@ -8272,6 +8590,21 @@ h2 {
   transform: translateY(-1px);
 }
 
+.day-feature-card[data-active="true"]::after,
+.day-record-nav-card[data-active="true"]::after {
+  position: absolute;
+  inset: -1px;
+  z-index: -1;
+  border-radius: inherit;
+  background:
+    linear-gradient(135deg, rgba(228, 179, 99, 0.22), transparent 42%),
+    radial-gradient(circle at 18% 18%, rgba(255, 225, 163, 0.22), transparent 7rem);
+  opacity: 0;
+  content: "";
+  pointer-events: none;
+  animation: dayCardSharedGlow 520ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 .day-feature-card:disabled {
   cursor: default;
   opacity: 0.46;
@@ -8310,12 +8643,16 @@ h2 {
 }
 
 .day-selected-detail-head {
-  display: flex;
+  position: relative;
+  z-index: 9;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
-  margin-top: 16px;
-  padding: 13px 15px;
+  min-height: 76px;
+  margin-top: 26px;
+  padding: 16px 18px 18px;
   border: 1px solid rgba(228, 179, 99, 0.16);
   border-radius: 22px;
   background:
@@ -8324,9 +8661,52 @@ h2 {
   box-shadow:
     0 0 0 1px rgba(228, 179, 99, 0.035),
     0 20px 52px rgba(0, 0, 0, 0.2);
+  transform-origin: 50% 0%;
+  animation: dayDetailPanelSharedIn 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  isolation: isolate;
+  scroll-margin-top: 18px;
+}
+
+.day-selected-detail-head > .day-detail-search {
+  display: none;
+}
+
+.day-selected-detail-head > div {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.settings-accordion > .settings-accordion-section:last-child {
+  display: none;
+}
+
+.day-selected-detail-head::before {
+  position: absolute;
+  inset: 0 auto 0 -35%;
+  width: 42%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, transparent, rgba(255, 225, 163, 0.16), transparent);
+  content: "";
+  pointer-events: none;
+  transform: skewX(-16deg);
+  animation: dayDetailPanelLightSweep 620ms 80ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.day-selected-detail-head::after {
+  position: absolute;
+  left: 20px;
+  right: 20px;
+  top: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(255, 225, 163, 0.52), transparent);
+  content: "";
+  pointer-events: none;
+  opacity: 0.62;
 }
 
 .day-selected-detail-head span {
+  display: block;
+  margin-bottom: 5px;
   color: rgba(228, 179, 99, 0.72);
   font-size: 0.7rem;
   font-weight: 950;
@@ -8335,14 +8715,24 @@ h2 {
 
 .day-selected-detail-head strong {
   display: block;
-  margin-top: 3px;
+  margin-top: 0;
+  margin-bottom: 5px;
+  overflow: hidden;
   color: rgba(248, 232, 198, 0.94);
   font-size: 1.1rem;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .day-selected-detail-head small {
+  display: block;
+  overflow: hidden;
   color: rgba(239, 247, 232, 0.52);
   font-weight: 850;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .day-selected-detail-head button {
@@ -8352,13 +8742,35 @@ h2 {
   color: #f8e8c6;
   background: rgba(228, 179, 99, 0.08);
   font-weight: 950;
+  white-space: nowrap;
 }
 
 .day-detail-search {
   display: grid;
-  width: min(280px, 32vw);
+  min-width: 0;
+  width: 100%;
   gap: 5px;
   margin-left: auto;
+}
+
+.day-detail-search-sticky {
+  position: sticky;
+  top: 12px;
+  z-index: 10;
+  grid-template-columns: minmax(140px, 1fr) minmax(240px, 340px);
+  align-items: center;
+  gap: 14px;
+  margin: 10px 0 14px;
+  border: 1px solid rgba(228, 179, 99, 0.13);
+  border-radius: 999px;
+  padding: 8px 12px 8px 18px;
+  background:
+    radial-gradient(circle at 8% 50%, rgba(228, 179, 99, 0.1), transparent 9rem),
+    rgba(5, 10, 8, 0.82);
+  box-shadow:
+    0 14px 34px rgba(0, 0, 0, 0.22),
+    0 0 0 1px rgba(228, 179, 99, 0.025);
+  backdrop-filter: blur(12px);
 }
 
 .day-detail-search span {
@@ -8882,7 +9294,7 @@ h2 {
   align-items: flex-end;
   justify-content: space-between;
   gap: 16px;
-  margin-top: 18px;
+  margin-top: 22px;
 }
 
 .file-control-bar {
@@ -9000,6 +9412,7 @@ h2 {
   min-height: 0;
   margin-top: 20px;
   padding-right: 8px;
+  padding-top: 8px;
   padding-bottom: 18px;
   overflow: auto;
   gap: 12px;
@@ -10152,6 +10565,54 @@ h2 {
   }
 }
 
+@keyframes dayCardSharedGlow {
+  0% {
+    opacity: 0;
+    transform: scale(0.98);
+    filter: blur(10px);
+  }
+
+  38% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0.32;
+    transform: scale(1.015);
+    filter: blur(0);
+  }
+}
+
+@keyframes dayDetailPanelSharedIn {
+  0% {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.985);
+    filter: blur(8px);
+  }
+
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes dayDetailPanelLightSweep {
+  0% {
+    opacity: 0;
+    transform: translateX(0) skewX(-16deg);
+  }
+
+  30% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+    transform: translateX(320%) skewX(-16deg);
+  }
+}
+
 @keyframes previewLoading {
   0% {
     background-position: 0% 50%;
@@ -10190,6 +10651,11 @@ h2 {
 
 .motion-reduced .signal-core,
 .motion-reduced .signal-core::after,
+.motion-reduced .help-guide-focus-dim,
+.motion-reduced .day-feature-card[data-active="true"]::after,
+.motion-reduced .day-record-nav-card[data-active="true"]::after,
+.motion-reduced .day-selected-detail-head,
+.motion-reduced .day-selected-detail-head::before,
 .motion-reduced .life-map-star i,
 .motion-reduced .life-map-star::before,
 .motion-reduced .life-map-event em::after,
@@ -10219,6 +10685,11 @@ h2 {
 .motion-off .horizon-line::after,
 .motion-off .signal-core,
 .motion-off .signal-core::after,
+.motion-off .help-guide-focus-dim,
+.motion-off .day-feature-card[data-active="true"]::after,
+.motion-off .day-record-nav-card[data-active="true"]::after,
+.motion-off .day-selected-detail-head,
+.motion-off .day-selected-detail-head::before,
 .motion-off .life-map-star i,
 .motion-off .life-map-star::before,
 .motion-off .life-map-event em::after,
@@ -10486,6 +10957,15 @@ h2 {
 
   .day-record-nav-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .day-selected-detail-head {
+    grid-template-columns: 1fr auto;
+  }
+
+  .day-detail-search {
+    grid-column: 1 / -1;
+    order: 3;
   }
 
   .day-detail-stepper button {
