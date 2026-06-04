@@ -263,9 +263,13 @@ type DirectImportProgress = {
   unknownCount?: number;
   recordRange?: { oldest: string | null; latest: string | null };
   importRecordId?: string;
+  removedCount?: number;
+  autoDismissAt?: number;
   isComplete: boolean;
   fileReports?: DirectImportFileReport[];
 };
+
+type DirectImportFlowState = "idle" | "waiting" | "added" | "unknown" | "duplicate" | "failed" | "removed" | "empty";
 
 type ImportFreshnessItem = {
   id: string;
@@ -522,6 +526,12 @@ type TimelineDragState = {
 type DroppedFileWithPath = File & {
   path?: string;
   webkitRelativePath?: string;
+};
+
+type FastImportBatch = {
+  paths: string[];
+  forcedKind?: ArchiveKind;
+  label: string;
 };
 
 type BookmarkCategory = {
@@ -1241,6 +1251,16 @@ function App() {
   useEffect(() => {
     const unlisten = listen<ScanProgress>("scan-progress", (event) => {
       setScanProgress(event.payload);
+      setDirectImportProgress((currentProgress) =>
+        currentProgress && !currentProgress.isComplete
+          ? {
+              ...currentProgress,
+              total: event.payload.total,
+              processed: event.payload.processed,
+              currentPath: event.payload.current_path
+            }
+          : currentProgress
+      );
     });
 
     return () => {
@@ -2094,6 +2114,17 @@ function App() {
 
     if (removedItems.length === 0) {
       setDirectImports((currentImports) => currentImports.filter((record) => record.id !== importId));
+      setDirectImportProgress((currentProgress) =>
+        currentProgress?.importRecordId === importId
+          ? {
+              ...currentProgress,
+              importRecordId: undefined,
+              removedCount: 0,
+              autoDismissAt: Date.now() + 8000,
+              isComplete: true
+            }
+          : currentProgress
+      );
       showTemporaryStatus("이미 LifeLine에서 제거된 직접 추가 기록입니다.");
       return;
     }
@@ -2124,6 +2155,17 @@ function App() {
       return nextTags;
     });
     setDirectImports((currentImports) => currentImports.filter((record) => record.id !== importId));
+    setDirectImportProgress((currentProgress) =>
+      currentProgress?.importRecordId === importId
+        ? {
+            ...currentProgress,
+            importRecordId: undefined,
+            removedCount: removedItems.length,
+            autoDismissAt: Date.now() + 8000,
+            isComplete: true
+          }
+        : currentProgress
+    );
     setSelectedPoint((currentPoint) => {
       if (!currentPoint) return currentPoint;
       const remainingItems = currentPoint.items.filter((item) => !removedSourcePaths.has(item.source_path));
@@ -2217,6 +2259,57 @@ function App() {
     return !/\.[^\\/.\s]{1,12}$/.test(lastSegment);
   }
 
+  function getPathExtension(path: string) {
+    const fileName = getPathFileName(path);
+    const match = fileName.match(/\.([^.\s\\/]+)$/);
+    return match?.[1]?.toLowerCase() ?? "";
+  }
+
+  function getFastImportKind(path: string): ArchiveKind | undefined {
+    if (looksLikeDirectoryPath(path)) return undefined;
+
+    const extension = getPathExtension(path);
+    const normalizedPath = path.toLowerCase();
+
+    if (["jpg", "jpeg", "png", "webp", "gif", "heic"].includes(extension)) return "photo";
+    if (["mp4", "mov", "avi", "mkv", "webm"].includes(extension)) return "video";
+    if (["mp3", "wav", "flac", "m4a", "aac", "ogg"].includes(extension)) return "music";
+    if (extension === "pdf") return "diary";
+    if (extension === "ics") return "calendar";
+    if (extension === "json" && (normalizedPath.includes("timeline") || normalizedPath.includes("location") || normalizedPath.includes("takeout"))) return "location";
+    if ((extension === "html" || extension === "htm" || extension === "csv") && normalizedPath.includes("discord")) return "chat";
+    if (extension === "txt" && (normalizedPath.includes("kakaotalk") || normalizedPath.includes("kakao") || normalizedPath.includes("talk_") || normalizedPath.includes("discord"))) return "chat";
+
+    return undefined;
+  }
+
+  function getFastImportLabel(kind?: ArchiveKind) {
+    if (!kind) return "자동 판별";
+    return KIND_LABEL[kind] ?? "자동 판별";
+  }
+
+  function buildFastImportBatches(paths: string[]) {
+    const batchMap = new Map<string, FastImportBatch>();
+
+    for (const path of paths) {
+      const forcedKind = getFastImportKind(path);
+      const key = forcedKind ?? "auto";
+      const currentBatch = batchMap.get(key);
+
+      if (currentBatch) {
+        currentBatch.paths.push(path);
+      } else {
+        batchMap.set(key, {
+          paths: [path],
+          forcedKind,
+          label: getFastImportLabel(forcedKind)
+        });
+      }
+    }
+
+    return [...batchMap.values()];
+  }
+
   function stageDroppedRecordPaths(paths: string[]) {
     const uniquePaths = [...new Set(paths.filter(Boolean))];
 
@@ -2244,10 +2337,17 @@ function App() {
 
   async function importDroppedFilePaths(paths: string[]) {
     if (paths.length === 0) return;
+    const directoryCount = paths.filter(looksLikeDirectoryPath).length;
+    const fileCount = paths.length - directoryCount;
+    const importTitle = directoryCount > 0 && fileCount > 0
+      ? "선택한 항목"
+      : directoryCount > 0
+        ? "선택한 폴더"
+        : "선택한 파일";
 
-    setStatus("드롭한 파일을 가져오는 중입니다.");
+    setStatus("");
     setDirectImportProgress({
-      title: "드롭한 파일",
+      title: importTitle,
       total: paths.length,
       processed: 0,
       currentPath: paths[0] ?? "",
@@ -2260,29 +2360,71 @@ function App() {
 
     try {
       const previousItems = items;
-      const previousPaths = new Set(previousItems.map((item) => item.path));
-      const result = await invoke<ScanResult>("scan_files", {
-        paths,
-        diaryPatterns: settings.diaryPatterns
-      });
+      const importBatches = buildFastImportBatches(paths);
+      let processedPathCount = 0;
+      let batchItems: ArchiveItem[] = [];
+      let batchLog: ScanLogEntry[] = [];
+
+      for (const batch of importBatches) {
+        setDirectImportProgress((currentProgress) => currentProgress ? {
+          ...currentProgress,
+          title: `${importTitle} · ${batch.label}`,
+          processed: processedPathCount,
+          currentPath: batch.paths[0] ?? currentProgress.currentPath
+        } : currentProgress);
+
+        const batchResult = await invoke<ScanResult>("scan_files", {
+          paths: batch.paths,
+          diaryPatterns: settings.diaryPatterns,
+          forcedKind: batch.forcedKind
+        });
+
+        batchItems = [...batchItems, ...batchResult.items];
+        batchLog = [...batchLog, ...batchResult.log];
+        processedPathCount += batch.paths.length;
+
+        setDirectImportProgress((currentProgress) => currentProgress ? {
+          ...currentProgress,
+          processed: processedPathCount,
+          currentPath: batch.paths[batch.paths.length - 1] ?? currentProgress.currentPath
+        } : currentProgress);
+      }
+
+      const result: ScanResult = {
+        items: batchItems,
+        log: batchLog
+      };
+      const importedFolderPaths = paths.filter(looksLikeDirectoryPath).map(normalizeFolderPath);
+      const rescannedFolderPaths = importedFolderPaths.filter((path) => scannedFoldersRef.current.some((folder) => isSameFolder(folder, path)));
       const scannedItems = result.items;
       const pendingDiaryCount = getPendingDiarySources(scannedItems).length;
-      const nextItems = mergeArchiveItems(items, scannedItems);
-      const addedCount = Math.max(0, nextItems.length - items.length);
-      const skippedCount = Math.max(0, scannedItems.length - addedCount);
+      const baseItems = rescannedFolderPaths.length > 0
+        ? items.filter((item) => !rescannedFolderPaths.some((folder) => isPathInsideFolder(item.source_path || item.path, folder)))
+        : items;
+      const nextItems = mergeArchiveItems(baseItems, scannedItems);
       const errorCount = result.log.filter((entry) => entry.status === "failed").length;
       const unknownCount = result.log.filter((entry) => entry.status === "unknown").length;
-      const importedItems = nextItems.filter((item) => !previousPaths.has(item.path) && scannedItems.some((scannedItem) => scannedItem.path === item.path));
-      const fileReports = buildDirectImportFileReports(paths, previousItems, scannedItems, result.log, "file");
+      const previousRecordKeys = new Set(previousItems.map(getRecordKey));
+      const scannedRecordKeys = new Set(scannedItems.map(getRecordKey));
+      const importedItems = nextItems.filter((item) => scannedRecordKeys.has(getRecordKey(item)) && !previousRecordKeys.has(getRecordKey(item)));
+      const addedCount = importedItems.length;
+      const skippedCount = Math.max(0, scannedItems.length - addedCount);
+      const fileReports = buildDirectImportFileReports(paths, previousItems, scannedItems, result.log, "file", importedItems);
       const importRecordId = importedItems.length > 0 ? createDirectImportId() : undefined;
 
       setItems(nextItems);
       setScanLog((currentLog) => [...result.log, ...currentLog].slice(0, 500));
+      const nextFolders = importedFolderPaths.length > 0
+        ? [...scannedFoldersRef.current, ...importedFolderPaths.filter((path) => !scannedFoldersRef.current.some((folder) => isSameFolder(folder, path)))]
+        : scannedFoldersRef.current;
+      if (nextFolders.length !== scannedFoldersRef.current.length) {
+        setScannedFolders(nextFolders);
+      }
       if (importedItems.length > 0) {
         setDirectImports((currentImports) => [
           createDirectImportRecord({
             id: importRecordId,
-            title: "드롭한 파일",
+            title: importTitle,
             formatId: "dropped-files",
             sourceType: "direct_add",
             mode: "file",
@@ -2308,10 +2450,10 @@ function App() {
       setSelectedMonth(null);
       setSelectedPoint(null);
       setBackDestination(null);
-      await persistArchiveState(scannedFoldersRef.current, nextItems);
+      await persistArchiveState(nextFolders, nextItems);
       startDiaryAnalysis(scannedItems);
       setDirectImportProgress({
-        title: "드롭한 파일",
+        title: importTitle,
         total: paths.length,
         processed: paths.length,
         currentPath: paths[paths.length - 1] ?? "",
@@ -2321,25 +2463,27 @@ function App() {
         unknownCount,
         recordRange: getRecordDateRange(importedItems.length > 0 ? importedItems : scannedItems),
         importRecordId,
+        autoDismissAt: Date.now() + 12000,
         isComplete: true,
         fileReports
       });
 
-      showTemporaryStatus(
-        addedCount === 0
-          ? `드롭한 파일에서 새로 추가된 기록이 없습니다.${skippedCount > 0 ? ` 중복으로 보이는 기록 ${skippedCount.toLocaleString()}개는 제외했습니다.` : ""}`
-          : `드롭한 파일에서 기록 ${addedCount.toLocaleString()}개를 추가했습니다.${pendingDiaryCount > 0 ? ` PDF 일기 ${pendingDiaryCount.toLocaleString()}개는 이어서 분석합니다.` : ""}`
-      );
+      if (pendingDiaryCount > 0) {
+        showTemporaryStatus(`PDF 일기 ${pendingDiaryCount.toLocaleString()}개는 이어서 분석합니다.`);
+      } else {
+        setStatus("");
+      }
       window.setTimeout(() => setDirectImportProgress(null), 12000);
     } catch (error) {
       setDirectImportProgress({
-        title: "드롭한 파일",
+        title: importTitle,
         total: paths.length,
         processed: paths.length,
         currentPath: paths[paths.length - 1] ?? "",
         addedCount: 0,
         skippedCount: 0,
         errorCount: 1,
+        autoDismissAt: Date.now() + 8000,
         isComplete: true,
         fileReports: paths.map((path) => ({
           path,
@@ -2350,7 +2494,7 @@ function App() {
           message: error instanceof Error ? error.message : String(error)
         }))
       });
-      setStatus(error instanceof Error ? error.message : String(error));
+      setStatus("");
       window.setTimeout(() => setDirectImportProgress(null), 8000);
     }
   }
@@ -2373,10 +2517,11 @@ function App() {
     const directoryPaths = droppedPaths.filter(looksLikeDirectoryPath);
     const filePaths = droppedPaths.filter((path) => !looksLikeDirectoryPath(path));
 
+    setIsPathPanelOpen(false);
+    setIsPathDropActive(false);
+
     if (directoryPaths.length > 0) {
-      const firstDirectory = directoryPaths[0];
-      setScanPath(firstDirectory);
-      await applyScanPath(firstDirectory);
+      await importDroppedFilePaths(directoryPaths);
     }
 
     if (filePaths.length > 0) {
@@ -3220,6 +3365,7 @@ function App() {
           addedCount: 0,
           skippedCount: 0,
           errorCount: 0,
+          autoDismissAt: Date.now() + 12000,
           isComplete: true,
           fileReports: [{
             path: selected,
@@ -3264,6 +3410,7 @@ function App() {
         addedCount,
         skippedCount: Math.max(0, calendarItems.length - addedCount),
         errorCount: 0,
+        autoDismissAt: Date.now() + 12000,
         isComplete: true,
         fileReports: [{
           path: selected,
@@ -3289,6 +3436,7 @@ function App() {
         addedCount: 0,
         skippedCount: 0,
         errorCount: 1,
+        autoDismissAt: Date.now() + 8000,
         isComplete: true,
         fileReports: [{
           path: selected,
@@ -3330,7 +3478,6 @@ function App() {
 
     try {
       const previousItems = items;
-      const previousPaths = new Set(previousItems.map((item) => item.path));
       const result = await invoke<ScanResult>("scan_files", {
         paths,
         diaryPatterns: settings.diaryPatterns,
@@ -3339,12 +3486,14 @@ function App() {
       const scannedItems = result.items;
       const pendingDiaryCount = getPendingDiarySources(scannedItems).length;
       const nextItems = mergeArchiveItems(items, scannedItems);
-      const addedCount = Math.max(0, nextItems.length - items.length);
-      const skippedCount = Math.max(0, scannedItems.length - addedCount);
       const errorCount = result.log.filter((entry) => entry.status === "failed").length;
       const unknownCount = result.log.filter((entry) => entry.status === "unknown").length;
-      const importedItems = nextItems.filter((item) => !previousPaths.has(item.path) && scannedItems.some((scannedItem) => scannedItem.path === item.path));
-      const fileReports = buildDirectImportFileReports(paths, previousItems, scannedItems, result.log, mode);
+      const previousRecordKeys = new Set(previousItems.map(getRecordKey));
+      const scannedRecordKeys = new Set(scannedItems.map(getRecordKey));
+      const importedItems = nextItems.filter((item) => !previousRecordKeys.has(getRecordKey(item)) && scannedRecordKeys.has(getRecordKey(item)));
+      const addedCount = importedItems.length;
+      const skippedCount = Math.max(0, scannedItems.length - addedCount);
+      const fileReports = buildDirectImportFileReports(paths, previousItems, scannedItems, result.log, mode, importedItems);
       const importRecordId = importedItems.length > 0 ? createDirectImportId() : undefined;
 
       setItems(nextItems);
@@ -3392,6 +3541,7 @@ function App() {
         unknownCount,
         recordRange: getRecordDateRange(importedItems.length > 0 ? importedItems : scannedItems),
         importRecordId,
+        autoDismissAt: Date.now() + 12000,
         isComplete: true,
         fileReports
       });
@@ -3411,6 +3561,7 @@ function App() {
         addedCount: 0,
         skippedCount: 0,
         errorCount: 1,
+        autoDismissAt: Date.now() + 8000,
         isComplete: true,
         fileReports: paths.map((path) => ({
           path,
@@ -3450,10 +3601,14 @@ function App() {
   const canShowLeftFlow = shouldShowEdgeFlow && canMoveCurrentTimelineUnit(-1);
   const canShowRightFlow = shouldShowEdgeFlow && canMoveCurrentTimelineUnit(1);
   const canDragTimeline = canDragTimelineBackground();
+  const directImportFlowState = getDirectImportFlowState(directImportProgress);
 
   return (
     <>
-    <main className={`lifeline-stage app-main ${introState === "intro" ? "intro-playing" : "ready-main"} ${isHelpOpen ? "help-guide-active" : ""} motion-${settings.motionLevel}`}>
+    <main
+      className={`lifeline-stage app-main ${introState === "intro" ? "intro-playing" : "ready-main"} ${isHelpOpen ? "help-guide-active" : ""} motion-${settings.motionLevel}`}
+      data-import-flow={directImportFlowState}
+    >
       <EdgeFlowHints left={canShowLeftFlow} right={canShowRightFlow} />
       <header className="topbar">
         <div className="topbar-brand" data-tour-id="app-title">
@@ -3505,7 +3660,25 @@ function App() {
               <div className="path-panel-note">
                 사진, 일기, 채팅 파일을 모아둔 폴더를 선택해주세요. 지원하지 않는 파일은 자동으로 제외되고, 이미 들어온 기록은 중복으로 추가되지 않습니다.
               </div>
-              <label htmlFor="scan-path">추가할 기록 폴더</label>
+              <div
+                className="path-import-steps"
+                data-has-items={droppedRecordPaths.length > 0 ? "true" : "false"}
+                data-running={isScanning ? "true" : "false"}
+                aria-label="기록 추가 단계"
+              >
+                <span data-step="select">
+                  <b>1</b>
+                  항목 선택
+                </span>
+                <span data-step="review">
+                  <b>2</b>
+                  대기 목록 확인
+                </span>
+                <span data-step="import">
+                  <b>3</b>
+                  추가 실행
+                </span>
+              </div>
               <div className="path-drop-zone" aria-label="기록 파일 또는 폴더 드롭 영역">
                 <span>+</span>
                 <strong>파일이나 폴더를 여기에 놓기</strong>
@@ -3536,7 +3709,7 @@ function App() {
                     ))}
                   </ul>
                   <div className="path-drop-preview-actions">
-                    <button type="button" onClick={() => handleDroppedRecordPaths(droppedRecordPaths)} disabled={isScanning}>
+                    <button type="button" className="path-drop-add-button" onClick={() => handleDroppedRecordPaths(droppedRecordPaths)} disabled={isScanning}>
                       {isScanning ? "추가 중" : "드롭한 항목 추가"}
                     </button>
                     <button type="button" className="ghost-button" onClick={() => setDroppedRecordPaths([])} disabled={isScanning}>
@@ -3566,29 +3739,6 @@ function App() {
               <button type="button" className="path-format-help-button" onClick={openSupportedFormatsFromPathPanel}>
                 지원 형식과 가져오는 법 보기
               </button>
-              <div className="path-picker-row">
-                <input
-                  id="scan-path"
-                  value={scanPath}
-                  onChange={(event) => setScanPath(event.target.value)}
-                  placeholder="기록 폴더 경로"
-                />
-                <button type="button" className="ghost-button" onClick={chooseFolder}>
-                  선택
-                </button>
-              </div>
-              <div className="path-actions">
-                <button type="button" onClick={() => applyScanPath()} disabled={isScanning}>
-                  {isScanning ? "적용 중" : "적용"}
-                </button>
-              </div>
-              <p>적용하면 이 폴더의 기록으로 시간선을 새로 구성합니다. 이미 적용한 폴더는 다시 적용하지 않습니다.</p>
-              <div className="path-panel-guide">
-                <p>폴더가 아니라 파일 몇 개만 넣고 싶을 때 사용하세요.</p>
-                <button type="button" className="ghost-button" onClick={openSupportedFormatsFromPathPanel}>
-                  특정 파일만 추가하기
-                </button>
-              </div>
               <ScannedFolderList folders={scannedFolders} onRemove={removeAppliedFolder} />
             </div>
           ) : null}
@@ -3645,6 +3795,7 @@ function App() {
           <DirectImportMeter
             progress={directImportProgress}
             onRemoveImport={directImportProgress.importRecordId ? removeDirectImportRecord : undefined}
+            onDismiss={() => setDirectImportProgress(null)}
           />
         ) : null}
       </header>
@@ -3981,6 +4132,7 @@ function App() {
                   if (timelineDragRef.current) resetTimelineDrag(event);
                 }}
               >
+                {directImportFlowState === "added" ? <span className="timeline-import-reaction" aria-hidden="true" /> : null}
                 <svg className="timeline-ribbon-flow" viewBox="0 0 1200 120" preserveAspectRatio="none" aria-hidden="true">
                   <defs>
                     <filter id="timeline-ribbon-glow" x="-8%" y="-80%" width="116%" height="260%">
@@ -6738,6 +6890,7 @@ function DayDetail({
   const [eventCategoryId, setEventCategoryId] = useState(DEFAULT_BOOKMARK_CATEGORY_ID);
   const [activeDetailCard, setActiveDetailCard] = useState<DayOverviewChip | null>(null);
   const [dayDetailQuery, setDayDetailQuery] = useState("");
+  const [dayDetailContentHits, setDayDetailContentHits] = useState<ArchiveSearchHit[]>([]);
   const [isSelectionMode, setIsSelectionMode] = useState(false);
   const [selectedSourcePaths, setSelectedSourcePaths] = useState<string[]>([]);
   const [lastSelectedSourcePath, setLastSelectedSourcePath] = useState<string | null>(null);
@@ -6782,9 +6935,84 @@ function DayDetail({
     () => (normalizedDayDetailQuery.length >= 2 ? searchIndexedArchiveItems(dayDetailQuery, filteredItems) : []),
     [dayDetailQuery, filteredItems, normalizedDayDetailQuery.length]
   );
+  useEffect(() => {
+    if (normalizedDayDetailQuery.length < 2) {
+      setDayDetailContentHits([]);
+      return;
+    }
+
+    const searchableContentItems = filteredItems.filter((item) => item.kind === "chat" || item.kind === "diary");
+    if (searchableContentItems.length === 0) {
+      setDayDetailContentHits([]);
+      return;
+    }
+
+    let isAlive = true;
+    const query = dayDetailQuery.trim();
+    const normalizedQuery = normalizedDayDetailQuery;
+
+    async function searchDayDetailContent() {
+      const hits: ArchiveSearchHit[] = [];
+
+      for (const item of searchableContentItems) {
+        try {
+          if (item.kind === "chat") {
+            const messages = await invoke<ChatMessage[]>("get_chat_day_messages", {
+              path: item.source_path,
+              date: item.date
+            });
+            const matchedMessage = messages.find((message) =>
+              `${message.author} ${message.time} ${message.content}`.toLocaleLowerCase().includes(normalizedQuery)
+            );
+
+            if (matchedMessage) {
+              hits.push({
+                item_path: item.path,
+                source_path: item.source_path,
+                matched_in: "채팅 내용",
+                snippet: makeSearchSnippet(`${matchedMessage.author} ${matchedMessage.time} ${matchedMessage.content}`.trim(), normalizedQuery)
+              });
+            }
+          } else if (item.kind === "diary") {
+            const diaryContent = await invoke<DiaryDayContent>("get_diary_day_content", {
+              path: item.source_path,
+              date: item.date,
+              pageHint: item.page ?? getDayNumber(item.date)
+            });
+            const content = diaryContent.content?.trim() ?? "";
+
+            if (content.toLocaleLowerCase().includes(normalizedQuery)) {
+              hits.push({
+                item_path: item.path,
+                source_path: item.source_path,
+                matched_in: "일기 내용",
+                snippet: makeSearchSnippet(content, normalizedQuery)
+              });
+            }
+          }
+        } catch {
+          // 일 상세 검색은 보조 탐색이므로, 개별 원문을 못 읽어도 목록 표시를 막지 않습니다.
+        }
+      }
+
+      if (!isAlive || dayDetailQuery.trim() !== query) return;
+      setDayDetailContentHits(hits);
+    }
+
+    setDayDetailContentHits([]);
+    searchDayDetailContent();
+
+    return () => {
+      isAlive = false;
+    };
+  }, [dayDetailQuery, filteredItems, normalizedDayDetailQuery]);
+  const combinedDayDetailSearchHits = useMemo(
+    () => [...dayDetailSearchHits, ...dayDetailContentHits],
+    [dayDetailContentHits, dayDetailSearchHits]
+  );
   const dayDetailSearchPathSet = useMemo(
-    () => new Set(dayDetailSearchHits.flatMap((hit) => [hit.item_path, hit.source_path])),
-    [dayDetailSearchHits]
+    () => new Set(combinedDayDetailSearchHits.flatMap((hit) => [hit.item_path, hit.source_path])),
+    [combinedDayDetailSearchHits]
   );
   const searchedFilteredItems = useMemo(
     () =>
@@ -7321,7 +7549,7 @@ function DayDetail({
       {activeDetailCard && !isEventFormOpen ? (
         <>
           <div className="day-selected-detail-head" key={activeDetailCard.id} ref={selectedDetailHeadRef} data-section={activeDetailCard.section}>
-          <div>
+          <div className="day-selected-detail-title">
             <span>열어둔 기록</span>
             <strong>{activeDetailCard.label}</strong>
             <small>{activeDetailCard.countLabel}</small>
@@ -8664,6 +8892,21 @@ function ProgressMeter({ progress }: { progress: ScanProgress | null }) {
   );
 }
 
+function getDirectImportFlowState(progress: DirectImportProgress | null): DirectImportFlowState {
+  if (!progress) return "idle";
+  if (!progress.isComplete) return "waiting";
+  if (progress.removedCount !== undefined) return "removed";
+
+  const reports = progress.fileReports ?? [];
+  const unknownCount = progress.unknownCount ?? reports.filter((report) => report.status === "unknown").length;
+
+  if (progress.addedCount > 0) return "added";
+  if (unknownCount > 0) return "unknown";
+  if (progress.errorCount > 0) return "failed";
+  if (progress.skippedCount > 0) return "duplicate";
+  return "empty";
+}
+
 function AnalysisMeter({ progress }: { progress: AnalysisProgress }) {
   const percent = progress.total > 0 ? Math.round((progress.processed / progress.total) * 100) : 0;
   const filename = progress.current_path.split(/[\\/]/).pop();
@@ -8684,49 +8927,171 @@ function AnalysisMeter({ progress }: { progress: AnalysisProgress }) {
 
 function DirectImportMeter({
   progress,
-  onRemoveImport
+  onRemoveImport,
+  onDismiss
 }: {
   progress: DirectImportProgress;
   onRemoveImport?: (importId: string) => void;
+  onDismiss?: () => void;
 }) {
   const percent = progress.total > 0 ? Math.round((progress.processed / progress.total) * 100) : 4;
+  const displayProcessed = progress.isComplete ? progress.processed : Math.min(progress.total, progress.processed + 1);
   const filename = progress.currentPath.split(/[\\/]/).pop();
   const reports = progress.fileReports ?? [];
-  const visibleReports = reports.slice(0, 8);
-  const hiddenReportCount = Math.max(0, reports.length - visibleReports.length);
+  const issueReports = reports.filter((report) => report.status === "failed" || report.status === "unknown");
+  const visibleReports = issueReports.slice(0, 4);
+  const hiddenReportCount = Math.max(0, issueReports.length - visibleReports.length);
   const unknownCount = progress.unknownCount ?? reports.filter((report) => report.status === "unknown").length;
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!progress.autoDismissAt) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [progress.autoDismissAt]);
+  const dismissSecondsLeft = progress.autoDismissAt ? Math.max(0, Math.ceil((progress.autoDismissAt - now) / 1000)) : null;
   const rangeText =
     progress.recordRange?.oldest && progress.recordRange?.latest
       ? `${progress.recordRange.oldest} ~ ${progress.recordRange.latest}`
       : "날짜 미확인";
+  const canRemoveImportedRecords = progress.isComplete && progress.importRecordId && onRemoveImport;
+  const removedCount = progress.removedCount ?? 0;
+  const resultState = removedCount > 0 || progress.removedCount === 0
+    ? "removed"
+    : progress.errorCount > 0 || unknownCount > 0
+      ? "warning"
+      : progress.addedCount > 0
+        ? "added"
+        : progress.skippedCount > 0
+          ? "duplicate"
+          : "empty";
+  const resultSummaryText = progress.isComplete
+    ? removedCount > 0
+      ? `방금 가져온 기록 ${removedCount.toLocaleString()}개를 앱에서 제거했습니다.`
+      : progress.removedCount === 0
+        ? "이미 LifeLine에서 제거된 기록입니다."
+        : progress.addedCount > 0
+      ? `새 기록 ${progress.addedCount.toLocaleString()}개를 추가했습니다.`
+      : progress.skippedCount > 0 && progress.errorCount === 0 && unknownCount === 0
+        ? "이미 추가된 기록입니다."
+        : progress.errorCount > 0 || unknownCount > 0
+          ? `가져오지 못한 항목이 ${(progress.errorCount + unknownCount).toLocaleString()}개 있습니다.`
+          : "추가된 새 기록이 없습니다."
+    : filename
+      ? `${filename} 처리 중입니다.`
+      : "기록을 처리하는 중입니다.";
+  const resultTitleText =
+    resultState === "removed"
+      ? "가져온 기록을 정리했습니다"
+      : resultState === "added"
+        ? "새 기록을 추가했습니다"
+        : resultState === "duplicate"
+          ? "이미 가져온 기록입니다"
+          : resultState === "warning"
+            ? "확인이 필요한 항목이 있습니다"
+            : "추가된 새 기록이 없습니다";
+  const resultDetailText =
+    resultState === "duplicate"
+      ? "이 항목은 LifeLine에 이미 남아 있어 새로 추가하지 않았습니다."
+      : resultState === "added"
+        ? "이번에 새로 들어온 기록만 시간선에 반영했습니다."
+        : resultState === "warning"
+          ? "실패하거나 미확인으로 남은 항목은 아래에서 확인할 수 있습니다."
+          : resultSummaryText;
+  const resultIconText =
+    resultState === "added"
+      ? "+"
+      : resultState === "duplicate"
+        ? "↺"
+        : resultState === "warning"
+          ? "!"
+          : resultState === "removed"
+            ? "−"
+            : "·";
+  const flowState = getDirectImportFlowState(progress);
+  const memoryOrbState =
+    flowState === "waiting" || flowState === "added" || flowState === "unknown" || flowState === "failed" || flowState === "removed"
+      ? flowState
+      : "sink";
+  const memoryOrbKey = [
+    progress.title,
+    progress.currentPath,
+    progress.isComplete ? "done" : "working",
+    progress.addedCount,
+    progress.skippedCount,
+    progress.errorCount,
+    unknownCount,
+    progress.removedCount ?? ""
+  ].join("-");
 
   return (
-    <div className="progress-meter direct-import-meter" aria-label="파일 직접 추가 상태">
+    <div className="progress-meter direct-import-meter" data-result={progress.isComplete ? resultState : "working"} aria-label="파일 직접 추가 상태">
+      <div key={memoryOrbKey} className="direct-import-memory-orb" data-state={memoryOrbState} aria-hidden="true">
+        <span />
+        <i />
+        <i />
+        <i />
+        <i />
+        <i />
+        <i />
+      </div>
       <div className="progress-label">
-        <span>{progress.isComplete ? `${progress.title} 추가 완료` : `${progress.title} 처리 중`}</span>
-        <strong>{progress.total > 0 ? `${Math.max(percent, 4)}%` : "..."}</strong>
+        <span>
+          {removedCount > 0
+            ? "방금 가져온 기록 제거 완료"
+            : progress.removedCount === 0
+              ? "직접 추가 기록 제거 확인"
+              : progress.isComplete
+                ? resultState === "duplicate"
+                  ? `${progress.title} 중복 확인`
+                  : `${progress.title} 추가 완료`
+                : `${progress.title} 처리 중${progress.total > 1 ? ` · ${displayProcessed.toLocaleString()} / ${progress.total.toLocaleString()}` : ""}`}
+        </span>
+        <span className="progress-label-status">
+          {dismissSecondsLeft !== null ? <em>{dismissSecondsLeft}초 뒤 닫힘</em> : null}
+          <strong>{progress.total > 0 ? `${Math.max(percent, 4)}%` : "..."}</strong>
+        </span>
       </div>
       <div className="progress-track">
         <span style={{ width: `${Math.max(percent, 4)}%` }} />
       </div>
-      <small>
-        {filename ? `${filename} · ` : ""}
-        새 기록 {progress.addedCount.toLocaleString()}개 · 중복 제외 {progress.skippedCount.toLocaleString()}개 · 오류 {progress.errorCount.toLocaleString()}개
-      </small>
-      <div className="direct-import-summary-grid" aria-label="이번 가져오기 결과 요약">
-        <span><b>추가됨</b>{progress.addedCount.toLocaleString()}개</span>
-        <span><b>중복 제외</b>{progress.skippedCount.toLocaleString()}개</span>
-        <span><b>실패</b>{progress.errorCount.toLocaleString()}개</span>
-        <span><b>미확인</b>{unknownCount.toLocaleString()}개</span>
-        <span className="wide"><b>기록 범위</b>{rangeText}</span>
-      </div>
-      {progress.isComplete && progress.importRecordId && onRemoveImport ? (
-        <button type="button" className="direct-import-rollback-button" onClick={() => onRemoveImport(progress.importRecordId!)}>
-          방금 가져온 기록 앱에서 제거
-        </button>
+      {!progress.isComplete ? (
+        <div className="direct-import-working-note">
+          <span>큰 폴더는 첫 파일 목록을 확인하는 동안 진행률이 잠시 멈춘 것처럼 보일 수 있습니다.</span>
+          <button type="button" onClick={onDismiss}>
+            창 닫기
+          </button>
+        </div>
       ) : null}
+      {progress.isComplete ? (
+        <div className="direct-import-state-banner" data-result={resultState}>
+          <span aria-hidden="true">{resultIconText}</span>
+          <div>
+            <strong>{resultTitleText}</strong>
+            <small>{resultDetailText}</small>
+          </div>
+        </div>
+      ) : (
+        <small className="direct-import-result-line" data-result={resultState}>{resultSummaryText}</small>
+      )}
+      <div className="direct-import-summary-grid" aria-label="이번 가져오기 결과 요약">
+        <span data-status={removedCount > 0 ? "removed" : progress.addedCount > 0 ? "added" : undefined}>
+          <b>{removedCount > 0 ? "제거됨" : "추가됨"}</b>{(removedCount > 0 ? removedCount : progress.addedCount).toLocaleString()}개
+        </span>
+        <span data-status={progress.skippedCount > 0 ? "duplicate" : undefined}><b>중복 제외</b>{progress.skippedCount.toLocaleString()}개</span>
+        <span data-status={progress.errorCount > 0 ? "failed" : undefined}><b>실패</b>{progress.errorCount.toLocaleString()}개</span>
+        <span data-status={unknownCount > 0 ? "unknown" : undefined}><b>미확인</b>{unknownCount.toLocaleString()}개</span>
+      </div>
+      <div className="direct-import-range-row" data-has-action={canRemoveImportedRecords ? "true" : "false"}>
+        <span className="direct-import-range"><b>기록 범위</b>{rangeText}</span>
+        {canRemoveImportedRecords ? (
+          <button type="button" className="direct-import-rollback-button" onClick={() => onRemoveImport(progress.importRecordId!)}>
+            방금 가져온 기록 앱에서 제거
+          </button>
+        ) : null}
+      </div>
       {visibleReports.length > 0 ? (
-        <div className="direct-import-report-list" aria-label="파일별 가져오기 결과">
+        <div className="direct-import-report-list" aria-label="확인이 필요한 가져오기 결과">
           {visibleReports.map((report) => (
             <article key={report.path} data-status={report.status}>
               <b>{getPathFileName(report.path)}</b>
@@ -8734,7 +9099,7 @@ function DirectImportMeter({
               {report.message ? <small>{report.message}</small> : null}
             </article>
           ))}
-          {hiddenReportCount > 0 ? <p>외 {hiddenReportCount.toLocaleString()}개 파일 결과가 있습니다.</p> : null}
+          {hiddenReportCount > 0 ? <p>외 {hiddenReportCount.toLocaleString()}개 확인할 항목이 있습니다.</p> : null}
         </div>
       ) : null}
     </div>
@@ -9906,7 +10271,14 @@ function getAllTags(tags: RecordTagMap) {
 }
 
 function getRecordKey(item: ArchiveItem) {
-  return item.path;
+  return [
+    normalizeArchivePath(item.source_path || item.path),
+    item.kind,
+    item.date,
+    item.page ?? "",
+    item.name,
+    item.size ?? 0
+  ].join("::");
 }
 
 function getFilterDateRange(filter: ArchiveFilter) {
@@ -10821,16 +11193,18 @@ function buildDirectImportFileReports(
   previousItems: ArchiveItem[],
   scannedItems: ArchiveItem[],
   scanLog: ScanLogEntry[],
-  mode: "file" | "directory"
+  mode: "file" | "directory",
+  importedItems: ArchiveItem[] = []
 ): DirectImportFileReport[] {
   const previousItemPaths = new Set(previousItems.map((item) => item.path));
   const previousSourcePaths = new Set(previousItems.map((item) => normalizeArchivePath(item.source_path || item.path)));
+  const importedRecordKeys = new Set(importedItems.map(getRecordKey));
 
   return sourcePaths.map((sourcePath) => {
     const matchedItems = scannedItems.filter((item) => doesImportedPathCoverItem(sourcePath, item, mode));
     const matchedLogs = scanLog.filter((entry) => doesScanLogBelongToPath(entry, sourcePath, mode));
-    const addedCount = matchedItems.filter((item) => !previousItemPaths.has(item.path)).length;
-    const skippedCount = matchedItems.filter((item) => previousItemPaths.has(item.path)).length;
+    const addedCount = matchedItems.filter((item) => importedRecordKeys.has(getRecordKey(item))).length;
+    const skippedCount = matchedItems.filter((item) => previousItemPaths.has(item.path) || !importedRecordKeys.has(getRecordKey(item))).length;
     const errorCount = matchedLogs.filter((entry) => entry.status === "failed").length;
     const unknownCount = matchedLogs.filter((entry) => entry.status === "unknown").length;
     const hasOnlyUnknownItems = matchedItems.length > 0 && matchedItems.every((item) => item.kind === "unknown");

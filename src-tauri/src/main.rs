@@ -182,18 +182,20 @@ async fn scan_directory(
 
 #[tauri::command]
 async fn scan_files(
+    app: AppHandle,
     paths: Vec<String>,
     diary_patterns: Option<Vec<String>>,
     forced_kind: Option<String>,
 ) -> Result<ScanResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        scan_files_sync(paths, diary_patterns, forced_kind)
+        scan_files_sync(Some(app), paths, diary_patterns, forced_kind)
     })
     .await
     .map_err(|error| error.to_string())?
 }
 
 fn scan_files_sync(
+    app: Option<AppHandle>,
     paths: Vec<String>,
     diary_patterns: Option<Vec<String>>,
     forced_kind: Option<String>,
@@ -205,6 +207,9 @@ fn scan_files_sync(
     let diary_cache = read_diary_cache();
     let mut items = Vec::new();
     let mut log = Vec::new();
+    let top_level_total = paths.len();
+    let mut last_progress_total = top_level_total;
+    let mut top_level_processed = 0;
 
     for path_text in paths {
         let path = PathBuf::from(path_text);
@@ -249,8 +254,10 @@ fn scan_files_sync(
                 continue;
             }
 
-            for file_path in file_paths {
+            last_progress_total = file_paths.len();
+            for (index, file_path) in file_paths.into_iter().enumerate() {
                 let current_path = archive_absolute_path(&file_path);
+                emit_scan_progress(app.as_ref(), index, last_progress_total, current_path.clone());
                 let file_name = file_path
                     .file_name()
                     .and_then(|value| value.to_str())
@@ -322,6 +329,7 @@ fn scan_files_sync(
             continue;
         }
 
+        emit_scan_progress(app.as_ref(), top_level_processed, top_level_total, current_path.clone());
         let result = if let Some(kind) = forced_kind.as_deref() {
             process_archive_file_as_kind(&path, kind, &diary_cache)
         } else {
@@ -372,12 +380,33 @@ fn scan_files_sync(
                 });
             }
         }
+        top_level_processed += 1;
     }
+
+    emit_scan_progress(
+        app.as_ref(),
+        last_progress_total,
+        last_progress_total,
+        "done".to_string(),
+    );
 
     let mut items = dedupe_chat_items(items);
     items.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| a.name.cmp(&b.name)));
 
     Ok(ScanResult { items, log })
+}
+
+fn emit_scan_progress(app: Option<&AppHandle>, processed: usize, total: usize, current_path: String) {
+    if let Some(app) = app {
+        let _ = app.emit(
+            "scan-progress",
+            ScanProgress {
+                processed,
+                total,
+                current_path,
+            },
+        );
+    }
 }
 
 fn scan_directory_sync(
@@ -5873,6 +5902,7 @@ Talk_2026.5.7 00:30-1.txt
         .unwrap();
 
         let result = scan_files_sync(
+            None,
             vec![dir.to_string_lossy().to_string()],
             None,
             Some("chat".to_string()),
